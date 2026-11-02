@@ -7,11 +7,11 @@ from email.message import EmailMessage
 
 
 def send(subject: str, html_body: str) -> None:
-    host = os.getenv("SMTP_HOST", "smtp.gmail.com")
-    port = int(os.getenv("SMTP_PORT", "587"))
+    host = (os.getenv("SMTP_HOST") or "").strip() or "smtp.gmail.com"
+    port = int((os.getenv("SMTP_PORT") or "").strip() or "587")
     user = os.environ["SMTP_USER"]
     password = os.environ["SMTP_PASS"]
-    to_addr = os.getenv("MAIL_TO", user)
+    to_addr = (os.getenv("MAIL_TO") or "").strip() or user
 
     msg = EmailMessage()
     msg["Subject"] = subject

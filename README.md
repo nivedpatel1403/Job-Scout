@@ -159,6 +159,15 @@ with a `complete()` method, plus an entry in the `PROVIDERS` dict.
 already been shown is never shown again. It's gitignored: it's yours, and
 shipping one would break the first run for anyone who cloned the repo.
 
+Jobs below the score threshold are recorded as rejected. Matches are recorded
+only when included in a saved preview or a successfully emailed digest; only
+those actually emailed get the `emailed` flag. Failed screening and matches
+beyond `max_per_digest` remain eligible for a later run. Failed email delivery
+returns a nonzero exit code and leaves the shortlist eligible for retry.
+
+A preview consumes its displayed matches, so a later `--send` run sends new
+matches rather than repeating that preview.
+
 ```bash
 python -m jobhunt applied "greenhouse:stripe:5501001"   # id is in the digest
 python -m jobhunt stats                                 # + CSV export

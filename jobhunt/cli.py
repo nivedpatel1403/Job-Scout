@@ -153,7 +153,7 @@ def cmd_run(args) -> int:
 
     threshold = float(cfg.get("score_threshold", 7.0))
     top_n = int(cfg.get("max_per_digest", 5))
-    shortlist = sorted([j for j in jobs if (j.score or 0) >= threshold],
+    shortlist = sorted([j for j in jobs if j.score is not None and j.score >= threshold],
                        key=lambda j: j.score or 0, reverse=True)[:top_n]
     print(f"  {len(shortlist)} scored >= {threshold}")
 
@@ -189,14 +189,19 @@ def cmd_run(args) -> int:
     else:
         print("  --send not passed, email skipped")
 
-    store.record(jobs, emailed=sent)
+    # Rejections are finished; failed screening and overflow matches must retry.
+    rejected = [j for j in jobs if j.score is not None and j.score < threshold]
+    store.record(rejected, emailed=False)
+    # A preview counts as shown. Failed delivery does not consume the shortlist.
+    if not args.send or sent:
+        store.record(shortlist, emailed=sent)
     csv_path = store.export_csv(cfg.get("tracker_csv", "out/tracker.csv"))
 
     print(f"\nfunnel: {scanned} scanned -> {passed_filters} passed filters "
           f"-> {candidates} new -> {len(shortlist)} in digest")
     print(f"subject: {subject}")
     print(f"tracker: {store.stats()}  ({csv_path})")
-    return 0
+    return 1 if args.send and not sent else 0
 
 
 # ------------------------------------------------------------------- misc --
