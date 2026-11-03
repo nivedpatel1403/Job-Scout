@@ -32,3 +32,8 @@ env/
 .idea/
 .DS_Store
 Thumbs.db
+
+
+# local notes and locks
+*.local.md
+*.lock
