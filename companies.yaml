@@ -23,6 +23,11 @@
 # noise and makes the prefilter counts impossible to reason about.
 
 companies:
+  # Verified public boards with India-based security / AI / software internships.
+  - {ats: greenhouse, slug: cloudsek,    name: CloudSEK}
+  - {ats: lever,      slug: fampay,      name: Fam}
+  - {ats: greenhouse, slug: hackerrank,  name: HackerRank}
+  - {ats: greenhouse, slug: enterpret,   name: Enterpret}
   - {ats: greenhouse, slug: stripe,      name: Stripe}
   - {ats: greenhouse, slug: databricks,  name: Databricks}
   - {ats: greenhouse, slug: cloudflare,  name: Cloudflare}

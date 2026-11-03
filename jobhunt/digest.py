@@ -47,6 +47,15 @@ def _card(j: Job) -> str:
                       f'line-height:1.6;">{html.escape(t)}</p>') if t else ""
 
     cover = d.get("cover_note")
+    assessment = j.assessment or {}
+    status = {"eligible": "Good fit on the checked requirements",
+              "uncertain": "Conditional match — confirm requirements before applying",
+              "ineligible": "Does not meet a stated requirement"}.get(assessment.get("eligibility"), "")
+    evidence_html = _bullets([
+        f"{e['verdict'].capitalize()}: JD — {e['requirement']} | Your profile "
+        f"({e['profile_field']}) — {e['candidate_evidence'] or 'Not stated; confirm this.'}"
+        for e in assessment.get("evidence", [])
+    ])
     cover_html = ""
     if cover:
         cover_html = _section("Cover note (edit before sending)",
@@ -61,10 +70,13 @@ def _card(j: Job) -> str:
     <div style="padding-left:12px;">{_badge(j.score)}</div>
   </div>
   <div style="color:{MUTED};font-size:13px;margin-top:5px;">{html.escape(meta)}</div>
+  {para('Board date: ' + j.posted_at) if j.posted_at else ''}
   {para(j.reason or "")}
+  {_section("Eligibility", para(status))}
+  {_section("Requirement evidence", evidence_html)}
   {_section("Why it fits", para(d.get("fit_summary", "")))}
   {_section("Resume bullets for this role", _bullets(d.get("tailored_bullets", [])))}
-  {_section("Honest gaps", _bullets(d.get("gaps", [])))}
+  {_section("Requirements to verify", _bullets(d.get("gaps", [])) or (para("No gaps flagged in the checked requirements. Review the full posting.") if assessment else ""))}
   {cover_html}
   {_section("Ask them", _bullets(d.get("questions_to_ask", [])))}
   <div style="margin-top:16px;">
@@ -76,7 +88,8 @@ def _card(j: Job) -> str:
 </div>"""
 
 
-def build(jobs: list[Job], scanned: int, candidates: int, stats: dict) -> tuple[str, str]:
+def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
+          screened: int | None = None, passed_filters: int | None = None) -> tuple[str, str]:
     today = datetime.now().strftime("%d %b %Y")
     subject = (f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} worth your time — {today}"
                if jobs else f"No new matches today — {today}")
@@ -86,16 +99,22 @@ def build(jobs: list[Job], scanned: int, candidates: int, stats: dict) -> tuple[
     else:
         body = (f'<div style="background:{CARD};border:1px solid {LINE};border-radius:12px;'
                 f'padding:24px;color:{MUTED};font-size:14px;">Scanned {scanned} postings, '
-                f'nothing cleared the bar today. Boards are quiet on weekends.</div>')
+                f'no new matches in this run. Review your filters or use a refresh '
+                f'to reconsider previously reviewed jobs.</div>')
+
+    passed = candidates if passed_filters is None else passed_filters
+    progress = f"{passed} passed filters · {candidates} available for review"
+    if screened is not None:
+        progress += f" · {screened} scored this run"
 
     html_doc = f"""<!doctype html><html><body style="margin:0;padding:20px;background:{BG};
 font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
 <div style="max-width:640px;margin:0 auto;">
   <div style="color:{TEXT};font-size:22px;font-weight:800;">Your job digest</div>
   <div style="color:{MUTED};font-size:13px;margin:6px 0 20px 0;">
-    {today} · scanned {scanned} postings · {candidates} passed filters ·
+    {today} · scanned {scanned} postings · {progress} ·
     {len(jobs)} made the cut<br>
-    tracker: {stats.get('tracked', 0)} seen · {stats.get('applied', 0)} applied
+    tracker before this run: {stats.get('tracked', 0)} reviewed · {stats.get('applied', 0)} applied
   </div>
   {body}
   <div style="color:{MUTED};font-size:11px;line-height:1.6;margin-top:18px;

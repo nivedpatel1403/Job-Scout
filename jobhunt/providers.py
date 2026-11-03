@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import base64
 import os
+import time
 from typing import Any
 
 import requests
 
 TIMEOUT = 120
+REQUEST_ATTEMPTS = 3
+RETRYABLE_HTTP_STATUSES = {500, 502, 503, 504}
 
 
 class LLMError(RuntimeError):
@@ -27,6 +30,35 @@ class LLMError(RuntimeError):
 
 class UnsupportedDocument(LLMError):
     """Provider cannot read a PDF; caller should fall back to plain text."""
+
+
+def _post_request(provider: str, url: str, **kwargs) -> requests.Response:
+    """Retry interrupted connections and temporary server failures.
+
+    Exception messages can contain URLs with API keys, so log only their type.
+    Final HTTP responses are returned for provider-specific handling.
+    """
+    for attempt in range(1, REQUEST_ATTEMPTS + 1):
+        try:
+            response = requests.post(url, timeout=TIMEOUT, **kwargs)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            if attempt == REQUEST_ATTEMPTS:
+                raise LLMError(
+                    f"{provider} request failed after {REQUEST_ATTEMPTS} attempts "
+                    f"({type(e).__name__}). Check your connection and retry."
+                ) from None
+            reason = type(e).__name__
+        except requests.RequestException as e:
+            raise LLMError(f"{provider} request failed ({type(e).__name__})") from None
+        else:
+            if response.status_code not in RETRYABLE_HTTP_STATUSES or attempt == REQUEST_ATTEMPTS:
+                return response
+            reason = f"HTTP {response.status_code}"
+            response.close()
+        delay = 2 ** (attempt - 1)
+        print(f"  ! {provider} {reason}; "
+              f"retrying in {delay}s ({attempt}/{REQUEST_ATTEMPTS - 1})")
+        time.sleep(delay)
 
 
 # ---------------------------------------------------------------------------
@@ -82,7 +114,19 @@ class AnthropicProvider(Provider):
             from anthropic import Anthropic
         except ImportError:
             raise LLMError("pip install anthropic") from None
-        return Anthropic(api_key=self._env("ANTHROPIC_API_KEY"))
+        return Anthropic(api_key=self._env("ANTHROPIC_API_KEY"), timeout=TIMEOUT)
+
+    def _create_message(self, **kwargs):
+        client = self._client()
+        from anthropic import APIError
+
+        try:
+            # The SDK handles its own retries; do not wrap it in another loop.
+            return client.messages.create(**kwargs)
+        except APIError as e:
+            status = getattr(e, "status_code", None)
+            detail = f"HTTP {status}" if status is not None else type(e).__name__
+            raise LLMError(f"anthropic request failed ({detail})") from None
 
     @staticmethod
     def _text(msg) -> str:
@@ -92,7 +136,7 @@ class AnthropicProvider(Provider):
                  json_mode: bool = False) -> str:
         # No native JSON switch needed here — the prompts already specify the
         # shape and Claude honours it. json_mode is accepted and ignored.
-        msg = self._client().messages.create(
+        msg = self._create_message(
             model=model,
             max_tokens=max_tokens,
             system=system,
@@ -102,7 +146,7 @@ class AnthropicProvider(Provider):
 
     def complete_document(self, model: str, prompt: str, pdf: bytes,
                           max_tokens: int) -> str:
-        msg = self._client().messages.create(
+        msg = self._create_message(
             model=model,
             max_tokens=max_tokens,
             messages=[{"role": "user", "content": [
@@ -125,11 +169,11 @@ class GeminiProvider(Provider):
     BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
     def _post(self, model: str, body: dict) -> str:
-        r = requests.post(
+        r = _post_request(
+            self.name,
             f"{self.BASE}/{model}:generateContent",
             params={"key": self._env("GEMINI_API_KEY")},
             json=body,
-            timeout=TIMEOUT,
         )
         if r.status_code != 200:
             raise LLMError(f"gemini HTTP {r.status_code}: {r.text[:300]}")
@@ -196,11 +240,11 @@ class OpenAICompatProvider(Provider):
                                    "max_tokens": max_tokens, "temperature": 0.2}
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
-        r = requests.post(
+        r = _post_request(
+            self.name,
             f"{base}/chat/completions",
             headers={"Authorization": f"Bearer {self._env(self.key_env)}"},
             json=payload,
-            timeout=TIMEOUT,
         )
         if r.status_code != 200:
             raise LLMError(f"{self.name} HTTP {r.status_code}: {r.text[:300]}")
@@ -230,13 +274,7 @@ class OllamaProvider(Provider):
         }
         if json_mode:
             payload["format"] = "json"
-        try:
-            r = requests.post(
-                f"{base}/api/chat", json=payload, timeout=TIMEOUT,
-            )
-        except requests.RequestException as e:
-            raise LLMError(
-                f"ollama unreachable at {base} - is `ollama serve` running?") from e
+        r = _post_request(self.name, f"{base}/api/chat", json=payload)
         if r.status_code != 200:
             raise LLMError(f"ollama HTTP {r.status_code}: {r.text[:300]}")
         try:
@@ -257,7 +295,7 @@ PROVIDERS = {
 # after setting nothing but a key.
 DEFAULT_MODELS = {
     "anthropic": {"screen": "claude-haiku-4-5-20251001", "draft": "claude-sonnet-5"},
-    "gemini": {"screen": "gemini-2.0-flash", "draft": "gemini-2.0-flash"},
+    "gemini": {"screen": "gemini-3.5-flash-lite", "draft": "gemini-3.6-flash"},
     "groq": {"screen": "llama-3.3-70b-versatile", "draft": "llama-3.3-70b-versatile"},
     "openai-compatible": {"screen": "gpt-4o-mini", "draft": "gpt-4o"},
     "ollama": {"screen": "llama3.1", "draft": "llama3.1"},

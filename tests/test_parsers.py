@@ -110,11 +110,11 @@ def test_parsers_take_decoded_json_not_a_response():
 # -------------------------------------------------------------- prefilter ---
 
 @pytest.mark.parametrize("title", [
-    "Software Engineer II, Distributed Systems",
-    "Software Development Engineer, Core Infra",
-    "Backend Engineer (Go)",
-    "Site Reliability Engineer",
-    "SDE II",
+    "Cybersecurity Engineer Intern",
+    "AI/ML Research Intern",
+    "Detection Engineer Intern",
+    "Security Researcher",
+    "Software Engineer Intern",
 ])
 def test_include_titles_match_real_titles(title):
     inc = FILTERS["include_titles"]
@@ -134,6 +134,11 @@ def test_bare_sde_regex_does_not_match_the_spelled_out_title():
 @pytest.mark.parametrize("title", [
     "Staff Software Engineer, Storage",       # too senior
     "Engineering Manager, Platform",          # management track
+    "Senior Security Engineer",
+    "Lead Machine Learning Engineer",
+    "SOC Analyst II",
+    "Software Engineer II, Distributed Systems",
+    "SDE-2",
     "Enterprise Account Executive",           # wrong function
     "Frontend Engineer, Design Systems",      # wrong discipline
     "Data Scientist, Growth",                 # wrong discipline
@@ -145,14 +150,12 @@ def test_junk_titles_are_rejected(title):
     assert excluded or not included, f"{title!r} would have survived"
 
 
-def test_full_mock_funnel_keeps_only_the_five_real_matches():
+def test_full_mock_funnel_uses_current_role_preferences():
     kept = prefilter(fetch_all_mock(), FILTERS)
     titles = sorted(j.title for j in kept)
     assert titles == [
         "Backend Engineer (Go)",
-        "Site Reliability Engineer",
         "Software Development Engineer, Core Infra",
-        "Software Engineer II, Distributed Systems",
         "Software Engineer, Networking",
     ]
 
@@ -163,9 +166,12 @@ def test_stale_posting_is_dropped_by_freshness_gate():
 
 
 def test_wrong_city_dropped_but_remote_kept():
-    kept = prefilter(fetch_all_mock(), FILTERS)
-    assert not any("San Francisco" in (j.location or "") for j in kept)
-    assert any("Remote" in (j.location or "") for j in kept)
+    from jobhunt.fetch import Job
+    jobs = [Job(job_id=f"test:location:{i}", ats="test", company="Example",
+                title="Security Engineer Intern", location=location,
+                url="https://example.invalid", description="Security internship")
+            for i, location in enumerate(("San Francisco", "Remote - Global"))]
+    assert prefilter(jobs, FILTERS) == [jobs[1]]
 
 
 def test_allow_remote_is_what_lets_an_out_of_region_remote_role_through():
@@ -186,3 +192,33 @@ def test_allow_remote_is_what_lets_an_out_of_region_remote_role_through():
 def test_empty_filters_keep_everything():
     jobs = fetch_all_mock()
     assert len(prefilter(jobs, {})) == len(jobs)
+
+
+@pytest.mark.parametrize("title", [
+    "Cybersecurity Engineer Intern",
+    "AI/ML Research Intern",
+    "Detection Engineer Intern",
+    "Security Researcher",
+    "Software Engineer Intern",
+    "SOC Analyst L1",
+    "Junior Security Analyst",
+    "Information Security Trainee",
+    "Malware Research Intern",
+    "Penetration Tester Intern",
+    "Graduate Machine Learning Engineer",
+    "Junior AI Engineer",
+    "Research Scientist Intern, Machine Learning",
+    "Data Science Intern",
+    "Junior Data Scientist",
+    "Python Developer Intern",
+    "Backend Developer - Python",
+    "Software Engineering Intern",
+    "SDE Intern",
+    "Security Research Fellow",
+])
+def test_early_career_security_ai_and_software_roles_survive(title):
+    from jobhunt.fetch import Job
+    candidate = Job(job_id="test:role:1", ats="test", company="Example",
+                    title=title, location="Bangalore, India",
+                    url="https://example.invalid", description="Entry-level role")
+    assert prefilter([candidate], FILTERS) == [candidate]

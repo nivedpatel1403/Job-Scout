@@ -8,42 +8,38 @@ filters:
   # Title regexes, matched case-insensitively against the job title only.
   # A title must match at least one include AND zero excludes.
   #
-  # Gotcha: "sde" as a bare regex does NOT match "Software Development
-  # Engineer" — different words entirely. Use \bsde\b for the acronym and
-  # list the spelled-out variants separately, as below.
+  # Cybersecurity / applied AI candidate with internship experience.
+  # Include internships, graduate and junior opportunities in these fields.
+  # Titles without a level may pass; the screener checks their JD requirements
+  # against profile.json, including experience and graduation eligibility.
   include_titles:
-    - '\b(software|backend|back-end|server|platform|infrastructure|infra|systems|distributed|cloud)\b.*\bengineer\b'
-    - '\bengineer\b.*\b(backend|back-end|platform|infrastructure|infra|systems|distributed)\b'
+    # Security engineering, SOC, threat detection and malware research.
+    - '\b(cyber[\s-]?security|infosec|appsec|soc|malware|threat|detection|incident response|vulnerability|penetration test(?:er|ing)?|pentest(?:er|ing)?)\b'
+    - '\bsecurity\b.*\b(engineer|analyst|researcher|research|intern|trainee|apprentice|associate)\b'
+    - '\b(engineer|analyst|researcher|research|intern|trainee|apprentice|associate)\b.*\bsecurity\b'
+    # Applied AI, machine learning and research internships.
+    - '\b(ai|ml|machine learning|deep learning|artificial intelligence)\b.*\b(engineer|developer|researcher|research|scientist|intern|trainee|apprentice)\b'
+    - '\b(engineer|developer|researcher|research|scientist|intern|trainee|apprentice)\b.*\b(ai|ml|machine learning|deep learning|artificial intelligence)\b'
+    - '\bdata scien(?:ce|tist)\b.*\b(intern|trainee|apprentice)\b'
+    - '\b(intern|trainee|apprentice|junior|graduate|entry[ -]level)\b.*\bdata scien(?:ce|tist)\b'
+    # Python/FastAPI, full-stack and software opportunities; JD fit is scored later.
+    - '\bpython\b.*\b(engineer|developer|intern|trainee|apprentice)\b'
+    - '\b(engineer|developer|intern|trainee|apprentice)\b.*\bpython\b'
+    - '\b(software|backend|back-end|full[\s-]?stack)\b.*\b(engineer|developer|intern|trainee|apprentice)\b'
+    - '\b(engineer|developer|intern|trainee|apprentice)\b.*\b(software|backend|back-end|full[\s-]?stack)\b'
     - '\bsde\b'
-    - '\bsde\s*-?\s*(i{1,3}|[123])\b'
-    - 'software development engineer'
-    - 'software engineer'
-    - 'site reliability engineer'
-    - '\bsre\b'
-    - 'member of technical staff'
-    # systems / networking track — matches your DPDK, packet-processing and
-    # kernel background. Drop these if you widen away from low-level work.
-    - '\bnetwork(ing)?\s+(software\s+)?engineer\b'
-    - '\b(kernel|embedded|firmware|driver|packet|dataplane|data plane)\b.*\bengineer\b'
-    - '\bengineer\b.*\b(kernel|packet|dataplane|networking|performance)\b'
-    - '\bperformance engineer\b'
-    - '\bsystems engineer\b'
-    - '\bc\+\+\b.*\bengineer\b'
-    - '\bengineer\b.*\bc\+\+\b'
 
   # Anything matching these is dropped even if an include matched.
   exclude_titles:
-    - '\b(staff|principal|distinguished|fellow|architect)\b'      # too senior for now
-    # "Senior" at 2.5 years is a consistent 3-4 from the screener — dropping it
-    # here is free, dropping it after an LLM call is not. Delete this line once
-    # you are ~4 years in, or if you want to stretch-apply anyway.
-    - '\bsenior\b'
+    - '\b(staff|principal|distinguished|architect)\b'
+    - '\b(senior|sr|lead)\b'
+    - '\b(engineer|developer|analyst|scientist|sde)\s*-?\s*(ii|iii|iv|[2-9])\b'
     - '\b(director|vp|vice president|head of|chief|cto)\b'
     - '\b(manager|management)\b'
-    - '\b(intern|internship|apprentice|trainee)\b'                # too junior
     - '\b(sales|account executive|marketing|recruit|support|success)\b'
     - '\b(frontend|front-end|ios|android|mobile|game|designer)\b' # wrong discipline
-    - '\b(data scientist|machine learning scientist|research scientist)\b'
+    # Internships, traineeships, apprenticeships and AI/security research
+    # are intentionally allowed. Do not add a blanket internship exclusion.
 
   # Substrings matched against "<location> <title>", case-insensitive.
   # Leave empty to accept every location.
@@ -52,17 +48,19 @@ filters:
     - bengaluru
     - india
 
-  # If true, anything reading as remote passes the location gate.
+  # Accept unrestricted remote work; country-limited remote jobs must still
+  # match an allowed location above (e.g. Remote - India, not Remote - USA).
   allow_remote: true
 
-  # Drop postings older than this. Set to null to disable.
-  # Boards often re-stamp `updated_at`, so this is a soft signal, not a promise.
-  max_age_days: 30
+  # APIs return currently listed roles. Keep older but still-listed internships;
+  # their board date is shown in the digest. Set 30 for a strict age cutoff.
+  max_age_days: null
 
 # --- LLM stages -------------------------------------------------------------
-screen_batch_size: 8      # jobs per screening call. Higher = cheaper, sloppier.
-screen_jd_chars: 1400     # JD truncation for screening
-draft_jd_chars: 6000      # JD truncation for drafting
+screen_batch_size: 3      # room to assess every requirement with source evidence
+screen_jd_chars: 12000    # include requirements after the company introduction
+screen_require_evidence: true  # validate quoted JD/profile evidence before ranking
+draft_jd_chars: 12000     # same complete requirements context for drafting
 score_threshold: 7.0      # below this, no draft and no digest slot
 max_per_digest: 5         # hard cap on expensive draft calls per run
 

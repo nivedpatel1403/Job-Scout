@@ -17,9 +17,10 @@ from . import digest as digest_mod
 from . import llm, mailer
 from .fetch import fetch_all
 from .mock import fetch_all_mock
+from .matching import prioritize
 from .prefilter import prefilter
 from .providers import LLMError, resolve
-from .store import Store
+from .store import Store, StoreError
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -43,16 +44,63 @@ def _cfg(path: str | Path) -> dict:
     return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
 
 
+def _positive_int(value: str) -> int:
+    try:
+        val = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer: {value!r}")
+    if val <= 0:
+        raise argparse.ArgumentTypeError(f"--limit must be greater than 0, got {val}")
+    return val
+
+
+def validate_profile(profile: Any) -> dict:
+    if not isinstance(profile, dict):
+        raise ValueError("profile must be a JSON object")
+    if not profile:
+        raise ValueError("profile cannot be empty")
+    if "core_skills" in profile:
+        if not isinstance(profile["core_skills"], list) or not all(isinstance(s, str) for s in profile["core_skills"]):
+            raise ValueError("profile 'core_skills' must be a list of strings")
+    if "years_experience" in profile:
+        if not isinstance(profile["years_experience"], (int, float)) or profile["years_experience"] < 0:
+            raise ValueError("profile 'years_experience' must be a non-negative number")
+    if "target_titles" in profile:
+        if not isinstance(profile["target_titles"], list) or not all(isinstance(t, str) for t in profile["target_titles"]):
+            raise ValueError("profile 'target_titles' must be a list of strings")
+    if "domains" in profile:
+        if not isinstance(profile["domains"], list) or not all(isinstance(d, str) for d in profile["domains"]):
+            raise ValueError("profile 'domains' must be a list of strings")
+    if "notable_projects" in profile:
+        if not isinstance(profile["notable_projects"], list) or not all(isinstance(p, str) for p in profile["notable_projects"]):
+            raise ValueError("profile 'notable_projects' must be a list of strings")
+    if "seniority" in profile and not isinstance(profile["seniority"], str):
+        raise ValueError("profile 'seniority' must be a string")
+    if "education" in profile and not isinstance(profile["education"], str):
+        raise ValueError("profile 'education' must be a string")
+    return profile
+
+
 def _load_profile(cfg: dict, allow_sample: bool) -> dict | None:
     path = Path(cfg.get("profile_file", "profile.json"))
     if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return validate_profile(data)
+        except (json.JSONDecodeError, ValueError) as e:
+            print(f"invalid {path}: {e}")
+            return None
 
     sample = ROOT / "profile.example.json"
     if allow_sample and sample.exists():
         print(f"  ! {path} missing — using {sample.name} for this dry run.")
         print("    Build the real one: python -m jobhunt profile --resume resume.pdf")
-        return json.loads(sample.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(sample.read_text(encoding="utf-8"))
+            return validate_profile(data)
+        except (json.JSONDecodeError, ValueError) as e:
+            print(f"invalid sample profile in {sample}: {e}")
+            return None
 
     print(f"missing {path} — run `python -m jobhunt profile --resume <file>` first")
     return None
@@ -113,15 +161,25 @@ def cmd_run(args) -> int:
     print("\n[2/5] filtering")
     jobs = prefilter(jobs, filters)
     passed_filters = len(jobs)
-    jobs = store.unseen(jobs)
-    print(f"  new since last run: {len(jobs)}")
+    if getattr(args, "refresh", False):
+        jobs = [j for j in jobs if not store.data.get(j.job_id, {}).get("applied")
+                and not store.data.get(j.job_id, {}).get("emailed")]
+        print(f"  refresh: {len(jobs)} available (applied/emailed jobs excluded)")
+    else:
+        jobs = store.unseen(jobs)
+        print(f"  new since last run: {len(jobs)}")
+    jobs = prioritize(jobs, profile)
     candidates = len(jobs)
-    if args.limit:
+    if args.limit is not None:
+        if args.limit <= 0:
+            print("--limit must be greater than 0")
+            return 1
         jobs = jobs[:args.limit]
         print(f"  --limit {args.limit} applied")
 
     if not jobs:
-        subject, doc = digest_mod.build([], scanned, 0, store.stats())
+        subject, doc = digest_mod.build([], scanned, 0, store.stats(),
+                                       screened=0, passed_filters=passed_filters)
         path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
         print(f"\nnothing new today. preview: {path}")
         return 0
@@ -141,7 +199,8 @@ def cmd_run(args) -> int:
         llm.screen(jobs, profile,
                    batch_size=int(cfg.get("screen_batch_size", 8)),
                    jd_chars=int(cfg.get("screen_jd_chars", 1400)),
-                   provider=provider, model=model)
+                   provider=provider, model=model,
+                   require_evidence=bool(cfg.get("screen_require_evidence", False)))
 
     # If every batch failed, the digest would be empty and — worse — we would
     # record these jobs as seen and never show them again. Bail instead.
@@ -155,6 +214,7 @@ def cmd_run(args) -> int:
     top_n = int(cfg.get("max_per_digest", 5))
     shortlist = sorted([j for j in jobs if j.score is not None and j.score >= threshold],
                        key=lambda j: j.score or 0, reverse=True)[:top_n]
+    rejected = [j for j in jobs if j.score is not None and j.score < threshold]
     print(f"  {len(shortlist)} scored >= {threshold}")
 
     # ---- 4. draft
@@ -172,10 +232,22 @@ def cmd_run(args) -> int:
                       provider=provider, model=model)
         except LLMError as e:
             print(f"  ! drafting unavailable: {e}")
+        ready = [j for j in shortlist if any(j.draft.values())]
+        pending = len(shortlist) - len(ready)
+        if pending:
+            print(f"  ! {pending} kit(s) failed; those matches remain eligible for the next run")
+        if not ready:
+            store.record(rejected, emailed=False)
+            store.export_csv(cfg.get("tracker_csv", "out/tracker.csv"))
+            print("\nDrafting produced no kits. Retry the run; no digest was updated or emailed.")
+            return 1
+        shortlist = ready
 
     # ---- 5. digest
     print("\n[5/5] digest")
-    subject, doc = digest_mod.build(shortlist, scanned, candidates, store.stats())
+    subject, doc = digest_mod.build(shortlist, scanned, candidates, store.stats(),
+                                   screened=sum(j.score is not None for j in jobs),
+                                   passed_filters=passed_filters)
     path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
     print(f"  wrote {path}")
 
@@ -190,7 +262,6 @@ def cmd_run(args) -> int:
         print("  --send not passed, email skipped")
 
     # Rejections are finished; failed screening and overflow matches must retry.
-    rejected = [j for j in jobs if j.score is not None and j.score < threshold]
     store.record(rejected, emailed=False)
     # A preview counts as shown. Failed delivery does not consume the shortlist.
     if not args.send or sent:
@@ -239,8 +310,10 @@ def main(argv=None) -> int:
                     help="keyword = offline stub, needs no API key ('claude' is an "
                          "alias for 'llm', kept for older docs)")
     sr.add_argument("--no-draft", action="store_true", help="skip the expensive stage")
+    sr.add_argument("--refresh", action="store_true",
+                    help="reconsider previously reviewed jobs; keep applied/emailed jobs excluded")
     sr.add_argument("--send", action="store_true", help="actually email the digest")
-    sr.add_argument("--limit", type=int, help="cap jobs sent to the LLM (cost guard)")
+    sr.add_argument("--limit", type=_positive_int, help="cap jobs sent to the LLM (cost guard)")
     sr.set_defaults(func=cmd_run)
 
     sa = sub.add_parser("applied", help="mark a job_id as applied")
@@ -251,7 +324,11 @@ def main(argv=None) -> int:
     ss.set_defaults(func=cmd_stats)
 
     args = p.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except StoreError as e:
+        print(f"tracker error: {e}")
+        return 1
 
 
 if __name__ == "__main__":

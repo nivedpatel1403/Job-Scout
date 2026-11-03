@@ -164,9 +164,34 @@ only when included in a saved preview or a successfully emailed digest; only
 those actually emailed get the `emailed` flag. Failed screening and matches
 beyond `max_per_digest` remain eligible for a later run. Failed email delivery
 returns a nonzero exit code and leaves the shortlist eligible for retry.
+When drafting is enabled, matches with failed kits also remain eligible; only
+completed kits enter the digest. If every kit fails, the command returns a
+nonzero exit code and leaves the previous digest in place.
 
 A preview consumes its displayed matches, so a later `--send` run sends new
 matches rather than repeating that preview.
+
+After updating your profile or preferences, use a refresh to reconsider prior
+previews and rejections without clearing history:
+
+```bash
+python -m jobhunt run --refresh --limit 10
+```
+
+Refreshes keep applied and emailed jobs excluded. The screening cap is applied
+after prioritizing your career level and target titles, with turns across
+companies. The digest distinguishes the full filtered pool from the number
+actually scored in the limited run.
+
+The supplied configuration reads up to 12,000 JD characters and requires quoted
+posting/profile evidence. Confirmed hard mismatches are kept out of the digest;
+conditional leads show the requirements you still need to verify. Work experience
+and university education are evaluated separately. Only unrestricted remote work
+or remote jobs in your allowed region pass the location filter.
+
+The company list includes verified India internship boards alongside the broader
+boards. Active listings are kept even when their board date is older than 30 days;
+dates are shown in the digest. Set `max_age_days: 30` for a strict freshness cutoff.
 
 ```bash
 python -m jobhunt applied "greenhouse:stripe:5501001"   # id is in the digest

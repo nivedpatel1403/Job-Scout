@@ -37,7 +37,9 @@ jobs:
         # and restore-keys pulls the most recent one forward.
         uses: actions/cache@v4
         with:
-          path: seen.json
+          path: |
+            seen.json
+            out/tracker.csv
           key: jobhunt-seen-${{ github.run_id }}
           restore-keys: |
             jobhunt-seen-
@@ -67,7 +69,7 @@ jobs:
 
       - name: Run the pipeline
         env:
-          LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'anthropic' }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER || (secrets.GEMINI_API_KEY != '' && 'gemini') || 'anthropic' }}
           SCREEN_PROVIDER: ${{ vars.SCREEN_PROVIDER }}
           DRAFT_PROVIDER: ${{ vars.DRAFT_PROVIDER }}
           SCREEN_MODEL: ${{ vars.SCREEN_MODEL }}

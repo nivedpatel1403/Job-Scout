@@ -10,7 +10,9 @@ from datetime import datetime, timedelta, timezone
 
 from .fetch import Job
 
-REMOTE_HINTS = ("remote", "anywhere", "work from home", "wfh", "distributed")
+REMOTE_HINTS = ("remote", "anywhere", "work from home", "wfh")
+GLOBAL_REMOTE_WORDS = {"remote", "global", "globally", "worldwide", "anywhere",
+                       "work", "from", "home", "wfh", "fully", "international"}
 
 
 def _any_match(patterns: list[str], text: str) -> bool:
@@ -45,9 +47,14 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
             continue
 
         if locs:
-            hay = f"{j.location} {j.title}".lower()
-            is_remote = allow_remote and any(h in hay for h in REMOTE_HINTS)
-            if not is_remote and not any(l in hay for l in locs):
+            location = j.location.lower().strip()
+            local = any(re.search(r"(?<!\w)" + re.escape(l) + r"(?!\w)", location) for l in locs)
+            remote = any(h in location or h in j.title.lower() for h in REMOTE_HINTS)
+            location_words = set(re.findall(r"[a-z]+", location))
+            # A foreign country named alongside "remote" is still a country
+            # restriction. Accept the configured region or unrestricted remote.
+            unrestricted = not location_words or location_words <= GLOBAL_REMOTE_WORDS
+            if not local and not (allow_remote and remote and unrestricted):
                 stats["location"] += 1
                 continue
 

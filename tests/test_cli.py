@@ -51,7 +51,7 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "resolve", lambda stage: (provider, "test-model"))
     monkeypatch.setattr(cli.mailer, "send", mail)
 
-    def run(count=3, send=True, **overrides):
+    def run(count=3, send=True, draft=False, refresh=False, **overrides):
         (tmp_path / "config.yaml").write_text(
             yaml.safe_dump({**cfg, **overrides}), encoding="utf-8")
         # Fresh objects each run, just as the real board parsers would return.
@@ -60,9 +60,13 @@ def pipeline(tmp_path, monkeypatch):
                     url=f"https://example.invalid/{i}", description="Python backend")
                 for i in range(count)]
         monkeypatch.setattr(cli, "fetch_all_mock", lambda: jobs)
-        args = ["run", "--mock", "--no-draft"]
+        args = ["run", "--mock"]
+        if not draft:
+            args.append("--no-draft")
         if send:
             args.append("--send")
+        if refresh:
+            args.append("--refresh")
         status = cli.main(args)
         return status, Store("seen.json").data
 
@@ -151,3 +155,135 @@ def test_rejected_jobs_are_recorded_without_an_emailed_flag(pipeline):
     assert recorded["test:acme:0"]["emailed"] is True
     assert recorded["test:acme:1"]["emailed"] is False
     assert "test:acme:1" not in mail.call_args.args[1]
+
+
+def test_real_connection_failure_returns_cleanly_and_next_run_retries(pipeline, monkeypatch, capsys):
+    import time
+    import requests
+    from jobhunt import providers
+
+    run, _, mail = pipeline
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-test-key")
+    monkeypatch.setattr(cli, "resolve", lambda stage: (providers.GeminiProvider(), "test-model"))
+    monkeypatch.setattr(time, "sleep", Mock())
+    body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps([
+        {"job_id": "test:acme:0", "score": 9, "reason": "fits"}
+    ])}]}}]}
+    response = Mock(status_code=200, json=Mock(return_value=body))
+    post = Mock(side_effect=[requests.ConnectionError("remote disconnected") for _ in range(3)] +
+                           [response])
+    monkeypatch.setattr(providers.requests, "post", post)
+
+    status, recorded = run(count=1)
+    assert status == 1
+    assert recorded == {}
+    mail.assert_not_called()
+    output = capsys.readouterr().out
+    assert "screen batch 1 failed" in output
+    assert "screening scored nothing" in output
+    assert "Traceback" not in output
+
+    status, recorded = run(count=1)
+    assert status == 0
+    assert recorded["test:acme:0"]["emailed"] is True
+    assert post.call_count == 4
+    assert mail.call_count == 1
+
+
+def test_failed_draft_remains_pending_until_a_later_run_succeeds(pipeline, monkeypatch):
+    run, screen_provider, mail = pipeline
+    draft_provider = Mock(name="draft-provider")
+    draft_provider.complete.side_effect = [LLMError("HTTP 503"), json.dumps({"cover_note": "A real kit"})]
+    monkeypatch.setattr(cli, "resolve", lambda stage: (
+        screen_provider if stage == "screen" else draft_provider, "test-model"))
+
+    status, recorded = run(count=1, draft=True)
+    assert status == 1
+    assert recorded == {}
+    mail.assert_not_called()
+    assert not Path("out/digest.html").exists()
+
+    status, recorded = run(count=1, draft=True)
+    assert status == 0
+    assert recorded["test:acme:0"]["emailed"] is True
+    assert "A real kit" in mail.call_args.args[1]
+
+
+def test_partial_draft_failure_delivers_only_completed_kits(pipeline, monkeypatch):
+    run, screen_provider, mail = pipeline
+    draft_provider = Mock(name="draft-provider")
+    draft_provider.complete.side_effect = [LLMError("HTTP 503"),
+                                          '{"cover_note":"Second kit"}',
+                                          '{"cover_note":"Retried first kit"}']
+    monkeypatch.setattr(cli, "resolve", lambda stage: (
+        screen_provider if stage == "screen" else draft_provider, "test-model"))
+
+    status, recorded = run(count=2, draft=True, max_per_digest=2)
+    assert status == 0
+    assert set(recorded) == {"test:acme:1"}
+    assert "test:acme:0" not in mail.call_args.args[1]
+    assert "Second kit" in mail.call_args.args[1]
+
+    status, recorded = run(count=2, draft=True, max_per_digest=2)
+    assert status == 0
+    assert set(recorded) == {"test:acme:0", "test:acme:1"}
+    assert "test:acme:1" not in mail.call_args.args[1]
+    assert "Retried first kit" in mail.call_args.args[1]
+
+
+def test_refresh_reconsiders_old_rejections_and_updates_scores(pipeline):
+    run, provider, mail = pipeline
+    provider.scores["test:acme:0"] = 2
+    status, recorded = run(count=1, send=False)
+    first_seen = recorded["test:acme:0"]["first_seen"]
+    provider.scores["test:acme:0"] = 9
+    status, recorded = run(count=1, send=False, refresh=True)
+    assert status == 0
+    assert recorded["test:acme:0"]["score"] == 9
+    assert recorded["test:acme:0"]["first_seen"] == first_seen
+    mail.assert_not_called()
+
+
+def test_refresh_does_not_resend_emailed_or_applied_jobs(pipeline):
+    run, provider, mail = pipeline
+    status, recorded = run(count=2, max_per_digest=2)
+    store = Store("seen.json")
+    store.mark_applied("test:acme:0")
+    calls = len(provider.requested_ids)
+    status, recorded = run(count=2, refresh=True)
+    assert status == 0
+    assert len(provider.requested_ids) == calls
+    assert mail.call_count == 1
+    assert recorded["test:acme:0"]["applied"] is True
+
+
+def test_limit_must_be_positive():
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--mock", "--limit", "0"])
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--mock", "--limit", "-3"])
+
+
+def test_validate_profile_schema():
+    valid = {
+        "name": "Jane",
+        "core_skills": ["Python", "FastAPI"],
+        "years_experience": 1.5,
+        "target_titles": ["Backend Engineer Intern"],
+        "seniority": "intern",
+        "domains": ["security"],
+        "notable_projects": ["Project A"],
+        "education": "BS CS",
+    }
+    assert cli.validate_profile(valid) == valid
+
+    with pytest.raises(ValueError, match="JSON object"):
+        cli.validate_profile("not a dict")
+    with pytest.raises(ValueError, match="cannot be empty"):
+        cli.validate_profile({})
+    with pytest.raises(ValueError, match="core_skills"):
+        cli.validate_profile({"core_skills": "Python"})
+    with pytest.raises(ValueError, match="years_experience"):
+        cli.validate_profile({"years_experience": -1})
+    with pytest.raises(ValueError, match="target_titles"):
+        cli.validate_profile({"target_titles": "Engineer"})
