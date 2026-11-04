@@ -168,11 +168,11 @@ ASHBY = {
 
 def fetch_all_mock(companies=None) -> list[Job]:
     jobs: list[Job] = []
-    for slug, body in GREENHOUSE.items():
-        jobs += parse_greenhouse(slug, slug.replace("-", " ").title(), body)
-    for slug, body in LEVER.items():
-        jobs += parse_lever(slug, slug.title(), body)
-    for slug, body in ASHBY.items():
-        jobs += parse_ashby(slug, slug.title(), body)
+    for slug, gh_body in GREENHOUSE.items():
+        jobs += parse_greenhouse(slug, slug.replace("-", " ").title(), gh_body)
+    for slug, lever_body in LEVER.items():
+        jobs += parse_lever(slug, slug.title(), lever_body)
+    for slug, ashby_body in ASHBY.items():
+        jobs += parse_ashby(slug, slug.title(), ashby_body)
     print(f"  [mock] {len(jobs)} postings from {len(GREENHOUSE) + len(LEVER) + len(ASHBY)} boards")
     return jobs

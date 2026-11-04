@@ -10,6 +10,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -30,7 +31,7 @@ def _load_env(path: str = ".env") -> None:
     p = Path(path)
     if not p.exists():
         return
-    for line in p.read_text(encoding="utf-8").splitlines():
+    for line in p.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
@@ -41,7 +42,7 @@ def _cfg(path: str | Path) -> dict:
     p = Path(path)
     if not p.exists():
         raise SystemExit(f"config not found: {p}  (run from the project root)")
-    return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return yaml.safe_load(p.read_text(encoding="utf-8-sig")) or {}
 
 
 def _positive_int(value: str) -> int:
@@ -85,7 +86,7 @@ def _load_profile(cfg: dict, allow_sample: bool) -> dict | None:
     path = Path(cfg.get("profile_file", "profile.json"))
     if path.exists():
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
             return validate_profile(data)
         except (json.JSONDecodeError, ValueError) as e:
             print(f"invalid {path}: {e}")
@@ -96,7 +97,7 @@ def _load_profile(cfg: dict, allow_sample: bool) -> dict | None:
         print(f"  ! {path} missing — using {sample.name} for this dry run.")
         print("    Build the real one: python -m jobhunt profile --resume resume.pdf")
         try:
-            data = json.loads(sample.read_text(encoding="utf-8"))
+            data = json.loads(sample.read_text(encoding="utf-8-sig"))
             return validate_profile(data)
         except (json.JSONDecodeError, ValueError) as e:
             print(f"invalid sample profile in {sample}: {e}")
@@ -122,12 +123,15 @@ def cmd_profile(args) -> int:
             resume_text=None if is_pdf else src.read_text(encoding="utf-8", errors="replace"),
             is_pdf=is_pdf, provider=provider, model=model,
         )
+        validate_profile(profile)
     except (LLMError, ValueError) as e:
         print(f"profile extraction failed: {e}")
         return 1
 
-    Path(args.out).write_text(json.dumps(profile, indent=2, ensure_ascii=False),
-                              encoding="utf-8")
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(profile, indent=2, ensure_ascii=False),
+                        encoding="utf-8")
     print(f"wrote {args.out}\n")
     print(json.dumps(profile, indent=2, ensure_ascii=False)[:900])
     return 0

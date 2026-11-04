@@ -59,6 +59,7 @@ def _post_request(provider: str, url: str, **kwargs) -> requests.Response:
         print(f"  ! {provider} {reason}; "
               f"retrying in {delay}s ({attempt}/{REQUEST_ATTEMPTS - 1})")
         time.sleep(delay)
+    raise LLMError(f"{provider} request failed after {REQUEST_ATTEMPTS} attempts")
 
 
 # ---------------------------------------------------------------------------
@@ -111,14 +112,17 @@ class AnthropicProvider(Provider):
 
     def _client(self):
         try:
-            from anthropic import Anthropic
+            from anthropic import Anthropic  # type: ignore[import-not-found]
         except ImportError:
             raise LLMError("pip install anthropic") from None
         return Anthropic(api_key=self._env("ANTHROPIC_API_KEY"), timeout=TIMEOUT)
 
     def _create_message(self, **kwargs):
         client = self._client()
-        from anthropic import APIError
+        try:
+            from anthropic import APIError  # type: ignore[import-not-found]
+        except ImportError:
+            raise LLMError("pip install anthropic") from None
 
         try:
             # The SDK handles its own retries; do not wrap it in another loop.
@@ -249,8 +253,11 @@ class OpenAICompatProvider(Provider):
         if r.status_code != 200:
             raise LLMError(f"{self.name} HTTP {r.status_code}: {r.text[:300]}")
         try:
-            return r.json()["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, ValueError) as e:
+            content = r.json()["choices"][0]["message"]["content"]
+            if content is None:
+                raise ValueError("message content is null")
+            return content
+        except (KeyError, IndexError, ValueError, TypeError) as e:
             raise LLMError(f"{self.name} malformed reply: {r.text[:300]}") from e
 
 
@@ -278,8 +285,11 @@ class OllamaProvider(Provider):
         if r.status_code != 200:
             raise LLMError(f"ollama HTTP {r.status_code}: {r.text[:300]}")
         try:
-            return r.json()["message"]["content"]
-        except (KeyError, ValueError) as e:
+            content = r.json()["message"]["content"]
+            if content is None:
+                raise ValueError("message content is null")
+            return content
+        except (KeyError, ValueError, TypeError) as e:
             raise LLMError(f"ollama malformed reply: {r.text[:300]}") from e
 
 
@@ -288,6 +298,8 @@ PROVIDERS = {
     "gemini": GeminiProvider,
     "groq": GroqProvider,
     "openai-compatible": OpenAICompatProvider,
+    "openai": OpenAICompatProvider,
+    "openai_compatible": OpenAICompatProvider,
     "ollama": OllamaProvider,
 }
 
@@ -298,6 +310,8 @@ DEFAULT_MODELS = {
     "gemini": {"screen": "gemini-3.5-flash-lite", "draft": "gemini-3.6-flash"},
     "groq": {"screen": "llama-3.3-70b-versatile", "draft": "llama-3.3-70b-versatile"},
     "openai-compatible": {"screen": "gpt-4o-mini", "draft": "gpt-4o"},
+    "openai": {"screen": "gpt-4o-mini", "draft": "gpt-4o"},
+    "openai_compatible": {"screen": "gpt-4o-mini", "draft": "gpt-4o"},
     "ollama": {"screen": "llama3.1", "draft": "llama3.1"},
 }
 

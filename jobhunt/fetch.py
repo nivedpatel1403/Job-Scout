@@ -18,10 +18,10 @@ _NL = re.compile(r"\n{3,}")
 
 
 def strip_html(raw: str | None) -> str:
-    if not raw:
+    if not raw or not isinstance(raw, str):
         return ""
     text = html.unescape(raw)
-    text = re.sub(r"<\s*(br|/p|/div|/li|/h[1-6])\s*/?>", "\n", text, flags=re.I)
+    text = re.sub(r"<\s*(br|/p|/div|/li|/h[1-6])\s*/?>", "\n", text, flags=re.IGNORECASE)
     text = _TAG.sub(" ", text)
     text = html.unescape(text)
     text = _WS.sub(" ", text)
@@ -57,8 +57,12 @@ class Job:
 
 def parse_greenhouse(slug: str, company: str, body: Any) -> list[Job]:
     out = []
-    for j in (body or {}).get("jobs", []):
-        loc = (j.get("location") or {}).get("name") or ""
+    jobs_list = (body or {}).get("jobs", []) if isinstance(body, dict) else []
+    for j in jobs_list:
+        if not isinstance(j, dict):
+            continue
+        loc_obj = j.get("location")
+        loc = (loc_obj.get("name") or "") if isinstance(loc_obj, dict) else ""
         out.append(Job(
             job_id=f"greenhouse:{slug}:{j.get('id')}",
             ats="greenhouse",
@@ -74,13 +78,18 @@ def parse_greenhouse(slug: str, company: str, body: Any) -> list[Job]:
 
 def parse_lever(slug: str, company: str, body: Any) -> list[Job]:
     out = []
-    for j in (body or []):
-        cats = j.get("categories") or {}
+    items = body if isinstance(body, list) else (body or {}).get("data", []) if isinstance(body, dict) else []
+    for j in items:
+        if not isinstance(j, dict):
+            continue
+        raw_cats = j.get("categories")
+        cats: dict[str, Any] = raw_cats if isinstance(raw_cats, dict) else {}
         # Lever splits the JD across descriptionPlain + a `lists` array.
         chunks = [j.get("descriptionPlain") or strip_html(j.get("description"))]
         for lst in (j.get("lists") or []):
-            chunks.append(str(lst.get("text") or ""))
-            chunks.append(strip_html(lst.get("content")))
+            if isinstance(lst, dict):
+                chunks.append(str(lst.get("text") or ""))
+                chunks.append(strip_html(lst.get("content")))
         chunks.append(j.get("additionalPlain") or strip_html(j.get("additional")))
         ts = j.get("createdAt")
         posted = None
@@ -102,10 +111,14 @@ def parse_lever(slug: str, company: str, body: Any) -> list[Job]:
 
 def parse_ashby(slug: str, company: str, body: Any) -> list[Job]:
     out = []
-    for j in (body or {}).get("jobs", []):
+    jobs_list = (body or {}).get("jobs", []) if isinstance(body, dict) else []
+    for j in jobs_list:
+        if not isinstance(j, dict):
+            continue
         if j.get("isListed") is False:
             continue
-        comp = j.get("compensation") or {}
+        raw_comp = j.get("compensation")
+        comp: dict[str, Any] = raw_comp if isinstance(raw_comp, dict) else {}
         salary = None
         summary = comp.get("compensationTierSummary") or comp.get("summaryComponents")
         if isinstance(summary, str):
@@ -140,10 +153,13 @@ def fetch_board(ats: str, slug: str, company: str | None = None,
     sess = session or requests
     try:
         r = sess.get(url_tpl.format(slug=slug), headers=UA, timeout=TIMEOUT)
-        if r.status_code != 200:
-            print(f"  ! {ats}/{slug} -> HTTP {r.status_code}")
-            return []
-        return parser(slug, company or slug, r.json())
+        try:
+            if r.status_code != 200:
+                print(f"  ! {ats}/{slug} -> HTTP {r.status_code}")
+                return []
+            return parser(slug, company or slug, r.json())
+        finally:
+            r.close()
     except Exception as e:  # dead slug, rate limit, network blip
         print(f"  ! {ats}/{slug} -> {type(e).__name__}: {e}")
         return []
@@ -151,11 +167,13 @@ def fetch_board(ats: str, slug: str, company: str | None = None,
 
 def fetch_all(companies: Iterable[dict], sleep: float = 0.25) -> list[Job]:
     jobs: list[Job] = []
-    session = requests.Session()
-    for c in companies:
-        got = fetch_board(c["ats"], c["slug"], c.get("name"), session=session)
-        if got:
-            print(f"  {c.get('name') or c['slug']:<28} {len(got):>4} jobs  ({c['ats']})")
-        jobs.extend(got)
-        time.sleep(sleep)
+    with requests.Session() as session:
+        for c in companies:
+            if not isinstance(c, dict) or not c.get("ats") or not c.get("slug"):
+                continue
+            got = fetch_board(c["ats"], c["slug"], c.get("name"), session=session)
+            if got:
+                print(f"  {c.get('name') or c['slug']:<28} {len(got):>4} jobs  ({c['ats']})")
+            jobs.extend(got)
+            time.sleep(sleep)
     return jobs

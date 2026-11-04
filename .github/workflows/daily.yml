@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
       - name: Restore the dedupe store
         # seen.json is what stops you being emailed the same job twice, so it
@@ -35,16 +35,16 @@ jobs:
         # a seen.json in the repo would mark every job as seen for anyone who
         # clones it. Cache entries are immutable, so the key is unique per run
         # and restore-keys pulls the most recent one forward.
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: |
             seen.json
             out/tracker.csv
-          key: jobhunt-seen-${{ github.run_id }}
+          key: jobhunt-seen-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             jobhunt-seen-
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
           cache: pip
@@ -65,7 +65,7 @@ jobs:
             exit 1
           fi
           printf '%s' "$PROFILE_JSON" > profile.json
-          python -c "import json;json.load(open('profile.json'));print('profile.json parsed OK')"
+          python -c "import json;from jobhunt.cli import validate_profile;validate_profile(json.load(open('profile.json', encoding='utf-8-sig')));print('profile.json validated OK')"
 
       - name: Run the pipeline
         env:
@@ -91,7 +91,7 @@ jobs:
 
       - name: Upload digest
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: digest-${{ github.run_number }}
           path: out/

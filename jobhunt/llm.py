@@ -118,6 +118,8 @@ def build_profile(resume_bytes: bytes | None = None, resume_text: str | None = N
     profile = parse_json(raw)
     if not isinstance(profile, dict):
         raise ValueError("profile extraction did not return a JSON object")
+    if not profile:
+        raise ValueError("profile cannot be empty")
     return profile
 
 
@@ -193,9 +195,12 @@ def _profile_facts(profile: dict) -> dict:
 
 
 def _profile_supports(value, quote: str) -> bool:
+    norm_quote = _normalize_quote(quote)
+    if not norm_quote:
+        return False
     values = value if isinstance(value, list) else [value]
     normalized = [_normalize_quote(str(item)) for item in values]
-    if any(_normalize_quote(quote) in item for item in normalized):
+    if any(norm_quote in item for item in normalized):
         return True
     # Models often cite several existing skills in a different order. Accept
     # that only when every cited skill is an exact list item, not invented prose.
@@ -203,7 +208,7 @@ def _profile_supports(value, quote: str) -> bool:
     return isinstance(value, list) and bool(facts) and all(fact in normalized for fact in facts)
 
 
-def _assessment(result: dict, job: Job, profile: dict) -> dict:
+def _assessment(result: dict, job: Job, profile: dict, jd_chars: int | None = None) -> dict:
     eligibility = result.get("eligibility")
     if eligibility not in {"eligible", "uncertain", "ineligible"}:
         raise ValueError("missing or invalid eligibility assessment")
@@ -211,7 +216,8 @@ def _assessment(result: dict, job: Job, profile: dict) -> dict:
     if not isinstance(evidence, list) or not evidence:
         raise ValueError("missing requirement evidence")
     checked = []
-    requirements = extract_requirements(job.description)
+    desc = job.description[:jd_chars] if jd_chars else job.description
+    requirements = extract_requirements(desc)
     facts = _profile_facts(profile)
     for item in evidence:
         if not isinstance(item, dict):
@@ -233,7 +239,7 @@ def _assessment(result: dict, job: Job, profile: dict) -> dict:
             field = ", ".join(sorted({facts[key]["field"] for key in ids})) or "unstated"
             candidate = " | ".join(facts[key]["text"] for key in ids)
         if (not isinstance(requirement, str) or not requirement.strip()
-                or _normalize_quote(requirement) not in _normalize_quote(job.description)):
+                or _normalize_quote(requirement) not in _normalize_quote(desc)):
             raise ValueError("requirement quote does not occur in the posting")
         if not isinstance(field, str) or not isinstance(candidate, str) or verdict not in {"meets", "gap", "unknown"}:
             raise ValueError("invalid evidence fields")
@@ -244,7 +250,7 @@ def _assessment(result: dict, job: Job, profile: dict) -> dict:
                 raise ValueError("candidate evidence does not occur in the named profile field")
         elif not candidate and verdict in {"meets", "gap"}:
             raise ValueError("a met requirement or proven gap needs candidate evidence")
-        if "years_experience" in field.split(", ") and re.search(r"\b(university|degree|bachelor|master|ph\.?d|graduat\w*|student)\b", requirement, re.I):
+        if "years_experience" in field.split(", ") and re.search(r"\b(university|degree|bachelor|master|ph\.?d|graduat\w*|student)\b", requirement, re.IGNORECASE):
             raise ValueError("university education cannot be compared to work experience")
         if verdict == "gap" and field not in {"education", "years_experience", "availability", "work_authorization"}:
             # A missing skill in a summary is not proof the candidate lacks it.
@@ -254,12 +260,12 @@ def _assessment(result: dict, job: Job, profile: dict) -> dict:
         specialized = (r"\bowasp\b", r"\bvapt\b", r"\bctfs?\b", r"\bbug bounty\b",
                        r"\bllms?\b", r"\btier[ -]?1\b")
         profile_text = json.dumps(profile, ensure_ascii=False)
-        if verdict in {"meets", "gap"} and any(re.search(term, requirement, re.I)
-                and not re.search(term, profile_text, re.I) for term in specialized):
+        if verdict in {"meets", "gap"} and any(re.search(term, requirement, re.IGNORECASE)
+                and not re.search(term, profile_text, re.IGNORECASE) for term in specialized):
             verdict = "unknown"
         checked.append({"requirement": requirement.strip(), "profile_field": field,
                         "candidate_evidence": candidate.strip(), "verdict": verdict})
-    expected = {_normalize_quote(q) for q in extract_requirements(job.description)}
+    expected = {_normalize_quote(q) for q in extract_requirements(desc)}
     actual = {_normalize_quote(e["requirement"]) for e in checked}
     if not expected <= actual:
         raise ValueError("assessment omitted a posting requirement")
@@ -269,6 +275,8 @@ def _assessment(result: dict, job: Job, profile: dict) -> dict:
         eligibility = "uncertain"
     elif eligibility == "ineligible":
         raise ValueError("ineligibility needs evidence of an unmet requirement")
+    else:
+        eligibility = "eligible"
     return {"eligibility": eligibility, "evidence": checked}
 
 
@@ -309,10 +317,10 @@ def screen(jobs: list[Job], profile: dict, batch_size: int = 8, jd_chars: int = 
                 SCREEN_MAX_TOKENS, json_mode=True,
             )
             results = {}
-            for r in _as_list(parse_json(raw)):
-                jid = r.get("job_id")
+            for item in _as_list(parse_json(raw)):
+                jid = item.get("job_id")
                 if jid:
-                    results[str(jid)] = r
+                    results[str(jid)] = item
         except (LLMError, ValueError, KeyError, TypeError) as e:
             print(f"  ! screen batch {n} failed ({type(e).__name__}: {e}) — skipping")
             continue
@@ -328,7 +336,7 @@ def screen(jobs: list[Job], profile: dict, batch_size: int = 8, jd_chars: int = 
                 score = float(value)
                 if not math.isfinite(score):
                     raise ValueError("score must be finite")
-                j.assessment = _assessment(r, j, profile) if require_evidence else {}
+                j.assessment = _assessment(r, j, profile, jd_chars=jd_chars) if require_evidence else {}
                 score = max(0.0, min(10.0, score))
                 if j.assessment.get("eligibility") == "ineligible":
                     score = min(score, 4.0)
@@ -343,8 +351,10 @@ def screen(jobs: list[Job], profile: dict, batch_size: int = 8, jd_chars: int = 
             j.reason = str(r.get("reason", "")).strip()
             if j.assessment.get("eligibility") in {"uncertain", "ineligible"}:
                 verdict = "gap" if j.assessment["eligibility"] == "ineligible" else "unknown"
-                item = next(e for e in j.assessment["evidence"] if e["verdict"] == verdict)
-                j.reason = ("Requirement not met: " if verdict == "gap" else "Confirm before applying: ") + item["requirement"]
+                matched_item = next((e for e in j.assessment.get("evidence", []) if e.get("verdict") == verdict), None)
+                if matched_item and matched_item.get("requirement"):
+                    prefix = "Requirement not met: " if verdict == "gap" else "Confirm before applying: "
+                    j.reason = prefix + matched_item["requirement"]
 
         print(f"  screened {min(start + batch_size, len(jobs))}/{len(jobs)}")
 
@@ -430,7 +440,7 @@ def draft(jobs: list[Job], profile: dict, jd_chars: int = 6000,
             if j.assessment:
                 if not all(j.draft[key] for key in ("fit_summary", "cover_note", "tailored_bullets", "questions_to_ask")):
                     raise ValueError("draft is missing a required application-kit section")
-                if not re.search(r"\b(I|my)\b", j.draft["cover_note"], re.I):
+                if not re.search(r"\b(I|my)\b", j.draft["cover_note"], re.IGNORECASE):
                     raise ValueError("cover note must be written in the candidate's first person")
                 j.draft["gaps"] = [
                     ("Verify: " if e["verdict"] == "unknown" else "Requirement gap: ")

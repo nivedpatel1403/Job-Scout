@@ -134,8 +134,9 @@ class Store:
             w = csv.DictWriter(fh, fieldnames=["job_id"] + cols, extrasaction="ignore")
             w.writeheader()
             for jid, row in sorted(self.data.items(),
-                                   key=lambda kv: kv[1].get("first_seen", ""), reverse=True):
-                w.writerow({"job_id": jid, **row})
+                                   key=lambda kv: (kv[1].get("first_seen") or "") if isinstance(kv[1], dict) else "",
+                                   reverse=True):
+                w.writerow({"job_id": jid, **(row if isinstance(row, dict) else {})})
         return path
 
     def save(self) -> None:

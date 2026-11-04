@@ -175,7 +175,7 @@ def test_wrong_city_dropped_but_remote_kept():
 
 
 def test_allow_remote_is_what_lets_an_out_of_region_remote_role_through():
-    """"Remote (India)" already matches the `india` location, so it is the
+    """Remote (India)" already matches the `india` location, so it is the
     wrong fixture for this. Use a remote role that names no allowed city."""
     from jobhunt.fetch import Job
     remote = Job(job_id="lever:x:1", ats="lever", company="X",

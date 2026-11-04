@@ -25,12 +25,12 @@ def prioritize(jobs: list[Job], profile: dict) -> list[Job]:
 
     # Within each career level, give each company a turn before taking its
     # second role. The cost cap must not turn into a first-company-only search.
-    bands = defaultdict(list)
+    bands: defaultdict[int, list[Job]] = defaultdict(list)
     for job in sorted(jobs, key=priority):
         bands[priority(job)[0]].append(job)
     result = []
     for band in sorted(bands):
-        companies = defaultdict(deque)
+        companies: defaultdict[str, deque[Job]] = defaultdict(deque)
         for job in bands[band]:
             companies[job.company].append(job)
         while companies:

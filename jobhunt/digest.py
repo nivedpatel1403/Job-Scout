@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import html
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .fetch import Job
@@ -27,8 +27,8 @@ def _bullets(items: list[str]) -> str:
         return ""
     lis = "".join(
         f'<li style="margin:0 0 6px 0;color:{TEXT};font-size:14px;line-height:1.5;">'
-        f'{html.escape(str(i))}</li>' for i in items)
-    return f'<ul style="margin:8px 0 0 0;padding-left:18px;">{lis}</ul>'
+        f'{html.escape(str(i))}</li>' for i in items if i)
+    return f'<ul style="margin:8px 0 0 0;padding-left:18px;">{lis}</ul>' if lis else ""
 
 
 def _section(label: str, body: str) -> str:
@@ -50,11 +50,12 @@ def _card(j: Job) -> str:
     assessment = j.assessment or {}
     status = {"eligible": "Good fit on the checked requirements",
               "uncertain": "Conditional match — confirm requirements before applying",
-              "ineligible": "Does not meet a stated requirement"}.get(assessment.get("eligibility"), "")
+              "ineligible": "Does not meet a stated requirement"}.get(str(assessment.get("eligibility")), "")
+    evidence_items = assessment.get("evidence", []) if isinstance(assessment.get("evidence"), list) else []
     evidence_html = _bullets([
-        f"{e['verdict'].capitalize()}: JD — {e['requirement']} | Your profile "
-        f"({e['profile_field']}) — {e['candidate_evidence'] or 'Not stated; confirm this.'}"
-        for e in assessment.get("evidence", [])
+        f"{str(e.get('verdict', '')).capitalize()}: JD — {e.get('requirement', '')} | Your profile "
+        f"({e.get('profile_field', '')}) — {e.get('candidate_evidence') or 'Not stated; confirm this.'}"
+        for e in evidence_items if isinstance(e, dict)
     ])
     cover_html = ""
     if cover:
@@ -90,7 +91,7 @@ def _card(j: Job) -> str:
 
 def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
           screened: int | None = None, passed_filters: int | None = None) -> tuple[str, str]:
-    today = datetime.now().strftime("%d %b %Y")
+    today = datetime.now(timezone.utc).strftime("%d %b %Y")
     subject = (f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} worth your time — {today}"
                if jobs else f"No new matches today — {today}")
 

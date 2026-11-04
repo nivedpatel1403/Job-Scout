@@ -8,9 +8,17 @@ from email.message import EmailMessage
 
 def send(subject: str, html_body: str) -> None:
     host = (os.getenv("SMTP_HOST") or "").strip() or "smtp.gmail.com"
-    port = int((os.getenv("SMTP_PORT") or "").strip() or "587")
-    user = os.environ["SMTP_USER"]
-    password = os.environ["SMTP_PASS"]
+    port_str = (os.getenv("SMTP_PORT") or "").strip() or "587"
+    try:
+        port = int(port_str)
+    except ValueError:
+        raise ValueError(f"invalid SMTP_PORT: {port_str!r}") from None
+    user = (os.getenv("SMTP_USER") or "").strip()
+    if not user:
+        raise RuntimeError("SMTP_USER is not set (see .env.example)")
+    password = (os.getenv("SMTP_PASS") or "").strip()
+    if not password:
+        raise RuntimeError("SMTP_PASS is not set (see .env.example)")
     to_addr = (os.getenv("MAIL_TO") or "").strip() or user
 
     msg = EmailMessage()
