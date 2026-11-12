@@ -180,7 +180,7 @@ def test_real_connection_failure_returns_cleanly_and_next_run_retries(pipeline, 
     mail.assert_not_called()
     output = capsys.readouterr().out
     assert "screen batch 1 failed" in output
-    assert "screening scored nothing" in output
+    assert "screening produced no usable scores" in output
     assert "Traceback" not in output
 
     status, recorded = run(count=1)

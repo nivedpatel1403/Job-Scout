@@ -209,9 +209,10 @@ def cmd_run(args) -> int:
     # If every batch failed, the digest would be empty and — worse — we would
     # record these jobs as seen and never show them again. Bail instead.
     if scorer == "llm" and not any(j.score is not None for j in jobs):
-        print("\n! screening scored nothing: every batch failed.\n"
+        print("\n! screening produced no usable scores (see the warnings above).\n"
               "  Not recording these jobs, so the next run retries them.\n"
-              "  Check the warnings above (bad key, rate limit, wrong model id).")
+              "  Causes: bad key, rate limit, wrong model id, or a posting whose\n"
+              "  evidence the validator rejected — the warning names the job.")
         return 1
 
     threshold = float(cfg.get("score_threshold", 7.0))

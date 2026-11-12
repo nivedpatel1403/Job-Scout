@@ -181,6 +181,10 @@ a conditional lead, not a confirmed match.
 """
 
 
+EDUCATION_REQUIREMENT = re.compile(
+    r"\b(university|degree|bachelor|master|ph\.?d|graduat\w*|student)\b", re.IGNORECASE)
+
+
 def _normalize_quote(value: str) -> str:
     return " ".join(value.split()).casefold()
 
@@ -236,6 +240,14 @@ def _assessment(result: dict, job: Job, profile: dict, jd_chars: int | None = No
             ids = item["candidate_fact_ids"]
             if not isinstance(ids, list) or not all(isinstance(key, str) and key in facts for key in ids):
                 raise ValueError("unknown profile fact reference")
+            # A degree requirement can never be satisfied by work experience.
+            # Models routinely cite both facts when the profile has a degree, so
+            # drop the work-experience ones instead of discarding the whole job:
+            # one over-broad citation used to cost an entire day's digest.
+            if EDUCATION_REQUIREMENT.search(requirement):
+                ids = [key for key in ids if facts[key]["field"] != "years_experience"]
+                if not ids:
+                    verdict = "unknown"
             field = ", ".join(sorted({facts[key]["field"] for key in ids})) or "unstated"
             candidate = " | ".join(facts[key]["text"] for key in ids)
         if (not isinstance(requirement, str) or not requirement.strip()
@@ -250,7 +262,11 @@ def _assessment(result: dict, job: Job, profile: dict, jd_chars: int | None = No
                 raise ValueError("candidate evidence does not occur in the named profile field")
         elif not candidate and verdict in {"meets", "gap"}:
             raise ValueError("a met requirement or proven gap needs candidate evidence")
-        if "years_experience" in field.split(", ") and re.search(r"\b(university|degree|bachelor|master|ph\.?d|graduat\w*|student)\b", requirement, re.IGNORECASE):
+        # Legacy citations name the profile field outright, so there is nothing
+        # to salvage: reject and let the job retry. The fact-id path above has
+        # already stripped the offending facts and downgraded the verdict.
+        if (not referenced and "years_experience" in field.split(", ")
+                and EDUCATION_REQUIREMENT.search(requirement)):
             raise ValueError("university education cannot be compared to work experience")
         if verdict == "gap" and field not in {"education", "years_experience", "availability", "work_authorization"}:
             # A missing skill in a summary is not proof the candidate lacks it.
@@ -343,10 +359,11 @@ def screen(jobs: list[Job], profile: dict, batch_size: int = 8, jd_chars: int = 
                 elif j.assessment.get("eligibility") == "uncertain":
                     score = min(score, 7.0)
                 j.score = score
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as e:
                 j.score = None
                 j.assessment = {}
-                print(f"  ! invalid score/evidence for {j.job_id}; left pending for retry")
+                print(f"  ! invalid score/evidence for {j.job_id} "
+                      f"({type(e).__name__}: {e}); left pending for retry")
                 continue
             j.reason = str(r.get("reason", "")).strip()
             if j.assessment.get("eligibility") in {"uncertain", "ineligible"}:

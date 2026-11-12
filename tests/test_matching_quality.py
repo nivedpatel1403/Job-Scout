@@ -107,6 +107,38 @@ def test_education_is_not_compared_with_work_experience():
     assert candidate.score == 7
 
 
+def test_extra_work_experience_fact_does_not_discard_a_degree_match():
+    """Regression: the model cited education:0 *and* years_experience:0 for a
+    degree requirement. That used to raise and drop the job, which failed the
+    whole run when it was the only new posting of the day."""
+    requirement = "Bachelor's degree in computer science required"
+    candidate = job(description=requirement)
+    reply = {"job_id": candidate.job_id, "score": 8, "reason": "degree fits",
+             "eligibility": "eligible",
+             "evidence": [{"requirement_id": 0,
+                           "candidate_fact_ids": ["education:0", "years_experience:0"],
+                           "verdict": "meets"}]}
+    llm.screen([candidate], PROFILE, provider=Reply([reply]), model="test", require_evidence=True)
+    assert candidate.score == 8
+    evidence = candidate.assessment["evidence"][0]
+    assert evidence["profile_field"] == "education"
+    assert evidence["candidate_evidence"] == PROFILE["education"]
+
+
+def test_degree_requirement_backed_only_by_work_experience_is_uncertain():
+    requirement = "Bachelor's degree in computer science required"
+    candidate = job(description=requirement)
+    reply = {"job_id": candidate.job_id, "score": 9, "reason": "fits",
+             "eligibility": "eligible",
+             "evidence": [{"requirement_id": 0,
+                           "candidate_fact_ids": ["years_experience:0"],
+                           "verdict": "meets"}]}
+    llm.screen([candidate], PROFILE, provider=Reply([reply]), model="test", require_evidence=True)
+    assert candidate.score == 7
+    assert candidate.assessment["evidence"][0]["verdict"] == "unknown"
+    assert candidate.assessment["eligibility"] == "uncertain"
+
+
 def test_draft_gaps_are_derived_from_checked_evidence():
     requirement = "Available full-time January to June 2027"
     candidate = job(description=requirement)
