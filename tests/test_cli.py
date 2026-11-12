@@ -85,7 +85,33 @@ def test_overflow_matches_are_delivered_on_later_runs(pipeline):
     assert mail.call_count == 3
     status, recorded = run()
     assert status == 0 and len(recorded) == 3
-    assert mail.call_count == 3
+    assert mail.call_count == 4
+    assert mail.call_args.args[0].startswith("No new matches today")
+
+
+def test_empty_run_emails_a_nothing_new_digest(pipeline):
+    run, _, mail = pipeline
+    status, _ = run(count=1)
+    assert status == 0
+    assert mail.call_count == 1
+
+    status, recorded = run(count=1)
+    assert status == 0
+    assert recorded["test:acme:0"]["emailed"] is True
+    subject, body = mail.call_args.args
+    assert subject.startswith("No new matches today")
+    assert "no new matches" in body
+
+
+def test_failed_empty_digest_email_exits_unsuccessfully(pipeline):
+    run, _, mail = pipeline
+    status, _ = run(count=1)
+    assert status == 0
+
+    mail.side_effect = OSError("simulated SMTP outage")
+    status, _ = run(count=1)
+    assert status == 1
+    assert mail.call_count == 2
 
 
 def test_failed_email_exits_unsuccessfully_and_retries_shortlist(pipeline):
@@ -253,7 +279,8 @@ def test_refresh_does_not_resend_emailed_or_applied_jobs(pipeline):
     status, recorded = run(count=2, refresh=True)
     assert status == 0
     assert len(provider.requested_ids) == calls
-    assert mail.call_count == 1
+    assert mail.call_count == 2
+    assert mail.call_args.args[0].startswith("No new matches today")
     assert recorded["test:acme:0"]["applied"] is True
 
 

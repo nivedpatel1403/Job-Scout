@@ -45,6 +45,20 @@ def _cfg(path: str | Path) -> dict:
     return yaml.safe_load(p.read_text(encoding="utf-8-sig")) or {}
 
 
+def _deliver(args, subject: str, doc: str) -> bool:
+    """Mail the digest when --send was passed. Never raises: a delivery
+    problem is reported and the digest is left on disk."""
+    if not args.send:
+        print("  --send not passed, email skipped")
+        return False
+    try:
+        mailer.send(subject, doc)
+        return True
+    except Exception as e:  # bad app password, blocked port, offline
+        print(f"  ! email failed ({type(e).__name__}: {e}) — digest still on disk")
+        return False
+
+
 def _positive_int(value: str) -> int:
     try:
         val = int(value)
@@ -186,7 +200,8 @@ def cmd_run(args) -> int:
                                        screened=0, passed_filters=passed_filters)
         path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
         print(f"\nnothing new today. preview: {path}")
-        return 0
+        sent = _deliver(args, subject, doc)
+        return 1 if args.send and not sent else 0
 
     # ---- 3. screen
     scorer = "keyword" if args.scorer == "keyword" else "llm"
@@ -256,15 +271,7 @@ def cmd_run(args) -> int:
     path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
     print(f"  wrote {path}")
 
-    sent = False
-    if args.send:
-        try:
-            mailer.send(subject, doc)
-            sent = True
-        except Exception as e:  # bad app password, blocked port, offline
-            print(f"  ! email failed ({type(e).__name__}: {e}) — digest still on disk")
-    else:
-        print("  --send not passed, email skipped")
+    sent = _deliver(args, subject, doc)
 
     # Rejections are finished; failed screening and overflow matches must retry.
     store.record(rejected, emailed=False)
