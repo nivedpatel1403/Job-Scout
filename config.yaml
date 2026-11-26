@@ -57,10 +57,11 @@ filters:
   # match an allowed location above (e.g. Remote - India).
   allow_remote: true
 
-  # APIs return currently listed roles.
-  max_age_days: null
+  # Drop postings older than 30 days.
+  max_age_days: 30
   min_stipend: 25000
   require_min_stipend: false
+  min_annual: 350000         # ₹3.5 LPA floor
 
 # Filter override for targeted searches (compatible with jobs, apprenticeships, internships)
 internship_filters:
@@ -80,7 +81,7 @@ screen_jd_chars: 12000    # include requirements after the company introduction
 screen_require_evidence: true  # validate quoted JD/profile evidence before ranking
 draft_jd_chars: 12000     # same complete requirements context for drafting
 score_threshold: 7.0      # below this, no draft and no digest slot
-max_per_digest: 5         # hard cap on expensive draft calls per run
+max_per_digest: 10        # hard cap on expensive draft calls per run
 
 # --- paths ------------------------------------------------------------------
 companies_file: companies.yaml
@@ -88,3 +89,81 @@ profile_file: profile.json
 seen_file: seen.json
 digest_file: out/digest.html
 tracker_csv: out/tracker.csv
+
+# --- sources ----------------------------------------------------------------
+sources:
+  use_companies_file: true   # keep scanning all 98 ATS boards
+
+  # Aggregator APIs (need API keys in .env)
+  search_apis:
+    adzuna:
+      enabled: true
+      country: in
+      location: "Bangalore"
+      results_per_page: 50
+      max_pages: 2
+    jsearch:
+      enabled: true
+      country: IN
+      date_posted: month
+      max_queries_per_run: 10
+    serpapi:
+      enabled: false          # user can flip to true after adding key
+
+  # No-key public feeds
+  feeds:
+    remotive: true
+    himalayas: true
+    arbeitnow: true
+
+  # Extra ATS boards (slugs added in companies.yaml with ats: workable|smartrecruiters|recruitee)
+  extra_ats:
+    workable: true
+    smartrecruiters: true
+    recruitee: true
+
+# Search queries used by Adzuna / JSearch / SerpAPI
+search_queries:
+  - "cybersecurity intern Bangalore"
+  - "network security engineer Bangalore"
+  - "software engineer entry level Bangalore"
+  - "security analyst intern Bangalore"
+  - "backend developer fresher Bangalore"
+
+# Companies whose unstated-pay jobs we trust (supplement companies.yaml)
+recognized_companies:
+  - Google
+  - Microsoft
+  - Amazon
+  - Flipkart
+  - PhonePe
+  - Infosys
+  - Wipro
+  - TCS
+  - HCL
+  - Oracle
+  - SAP
+  - IBM
+  - Accenture
+  - Deloitte
+  - Samsung
+  - Dell
+  - HP
+  - Cisco
+  - VMware
+  - Adobe
+  - Atlassian
+  - ServiceNow
+  - Salesforce
+  - PayPal
+  - Visa
+  - Mastercard
+  - Goldman Sachs
+  - Morgan Stanley
+  - JPMorgan
+  - Uber
+  - Swiggy
+  - Zomato
+  - Dream11
+  - Juspay
+  - Zerodha
