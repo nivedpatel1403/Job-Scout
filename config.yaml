@@ -8,11 +8,12 @@ filters:
   # Title regexes, matched case-insensitively against the job title only.
   # A title must match at least one include AND zero excludes.
   #
-  # Cybersecurity / applied AI candidate with internship experience.
-  # Include internships, graduate and junior opportunities in these fields.
-  # Titles without a level may pass; the screener checks their JD requirements
-  # against profile.json, including experience and graduation eligibility.
+  # Cybersecurity / networking / software engineering / AI candidate.
+  # Includes jobs, apprenticeships, internships, and part-time opportunities.
   include_titles:
+    # Networking and network security roles/internships.
+    - '\b(network(?:ing)?|network security)\b.*\b(engineer|analyst|developer|researcher|research|intern|trainee|apprentice|associate)\b'
+    - '\b(engineer|analyst|developer|researcher|research|intern|trainee|apprentice|associate)\b.*\b(network(?:ing)?|network security)\b'
     # Security engineering, SOC, threat detection and malware research.
     - '\b(cyber[\s-]?security|infosec|appsec|soc|malware|threat|detection|incident response|vulnerability|penetration test(?:er|ing)?|pentest(?:er|ing)?)\b'
     - '\bsecurity\b.*\b(engineer|analyst|researcher|research|intern|trainee|apprentice|associate)\b'
@@ -22,12 +23,15 @@ filters:
     - '\b(engineer|developer|researcher|research|scientist|intern|trainee|apprentice)\b.*\b(ai|ml|machine learning|deep learning|artificial intelligence)\b'
     - '\bdata scien(?:ce|tist)\b.*\b(intern|trainee|apprentice)\b'
     - '\b(intern|trainee|apprentice|junior|graduate|entry[ -]level)\b.*\bdata scien(?:ce|tist)\b'
-    # Python/FastAPI, full-stack and software opportunities; JD fit is scored later.
+    # Python/FastAPI, full-stack, backend and software engineering opportunities.
     - '\bpython\b.*\b(engineer|developer|intern|trainee|apprentice)\b'
     - '\b(engineer|developer|intern|trainee|apprentice)\b.*\bpython\b'
-    - '\b(software|backend|back-end|full[\s-]?stack)\b.*\b(engineer|developer|intern|trainee|apprentice)\b'
-    - '\b(engineer|developer|intern|trainee|apprentice)\b.*\b(software|backend|back-end|full[\s-]?stack)\b'
+    - '\b(software|backend|back-end|full[\s-]?stack|web)\b.*\b(engineer|developer|intern|trainee|apprentice|associate)\b'
+    - '\b(engineer|developer|intern|trainee|apprentice|associate)\b.*\b(software|backend|back-end|full[\s-]?stack|web)\b'
     - '\bsde\b'
+    # Part-time engineering & security roles.
+    - '\bpart[- ]?time\b.*\b(engineer|developer|intern|trainee|apprentice|analyst|researcher)\b'
+    - '\b(engineer|developer|intern|trainee|apprentice|analyst|researcher)\b.*\bpart[- ]?time\b'
 
   # Anything matching these is dropped even if an include matched.
   exclude_titles:
@@ -37,24 +41,38 @@ filters:
     - '\b(director|vp|vice president|head of|chief|cto)\b'
     - '\b(manager|management)\b'
     - '\b(sales|account executive|marketing|recruit|support|success)\b'
-    - '\b(frontend|front-end|ios|android|mobile|game|designer)\b' # wrong discipline
-    # Internships, traineeships, apprenticeships and AI/security research
-    # are intentionally allowed. Do not add a blanket internship exclusion.
+    - '\b(graphic designer|ui/ux designer|product designer)\b'
+    # Internships, traineeships, apprenticeships, part-time and early-career roles
+    # are intentionally allowed.
 
   # Substrings matched against "<location> <title>", case-insensitive.
-  # Leave empty to accept every location.
+  # Bangalore, Karnataka, India and remote opportunities.
   locations:
     - bangalore
     - bengaluru
+    - karnataka
     - india
 
   # Accept unrestricted remote work; country-limited remote jobs must still
-  # match an allowed location above (e.g. Remote - India, not Remote - USA).
+  # match an allowed location above (e.g. Remote - India).
   allow_remote: true
 
-  # APIs return currently listed roles. Keep older but still-listed internships;
-  # their board date is shown in the digest. Set 30 for a strict age cutoff.
+  # APIs return currently listed roles.
   max_age_days: null
+  min_stipend: 25000
+  require_min_stipend: false
+
+# Filter override for targeted searches (compatible with jobs, apprenticeships, internships)
+internship_filters:
+  internship_only: false
+  locations:
+    - bangalore
+    - bengaluru
+    - karnataka
+    - india
+  allow_remote: true
+  min_stipend: 25000
+  require_min_stipend: false
 
 # --- LLM stages -------------------------------------------------------------
 screen_batch_size: 3      # room to assess every requirement with source evidence

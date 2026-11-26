@@ -159,6 +159,9 @@ def cmd_run(args) -> int:
         return 1
     store = Store(cfg.get("seen_file", "seen.json"))
     filters = cfg.get("filters", {}) or {}
+    if getattr(args, "internship", False) or profile.get("seniority", "").lower() == "intern":
+        intern_cfg = cfg.get("internship_filters") or {}
+        filters = {**filters, **intern_cfg}
 
     # ---- 1. fetch
     print("\n[1/5] fetching boards")
@@ -325,6 +328,7 @@ def main(argv=None) -> int:
     sr.add_argument("--refresh", action="store_true",
                     help="reconsider previously reviewed jobs; keep applied/emailed jobs excluded")
     sr.add_argument("--send", action="store_true", help="actually email the digest")
+    sr.add_argument("--internship", action="store_true", help="restrict search to internships matching profile criteria")
     sr.add_argument("--limit", type=_positive_int, help="cap jobs sent to the LLM (cost guard)")
     sr.set_defaults(func=cmd_run)
 

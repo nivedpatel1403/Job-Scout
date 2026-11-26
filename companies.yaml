@@ -8,36 +8,110 @@
 #   https://boards.greenhouse.io/<slug>        -> ats: greenhouse
 #   https://jobs.lever.co/<slug>               -> ats: lever
 #   https://jobs.ashbyhq.com/<slug>            -> ats: ashby
-#
-# THESE ARE EXAMPLES — verify each one before you trust the output. Companies
-# migrate between ATS vendors and slugs go dead. Check a slug in your browser:
-#   https://boards-api.greenhouse.io/v1/boards/<slug>/jobs?content=true
-#   https://api.lever.co/v0/postings/<slug>?mode=json
-#   https://api.ashbyhq.com/posting-api/job-board/<slug>?includeCompensation=true
-#
-# A dead slug is not fatal: fetch_board prints the HTTP status and returns [],
-# so one bad entry never takes down the run. Watch the per-board job counts on
-# stdout — a board reporting 0 jobs every day is a slug that needs fixing.
-#
-# Start with 10-15 companies you would actually join. A list of 200 is mostly
-# noise and makes the prefilter counts impossible to reason about.
 
 companies:
-  # Verified public boards with India-based security / AI / software internships.
-  - {ats: greenhouse, slug: cloudsek,    name: CloudSEK}
-  - {ats: lever,      slug: fampay,      name: Fam}
-  - {ats: greenhouse, slug: hackerrank,  name: HackerRank}
-  - {ats: greenhouse, slug: enterpret,   name: Enterpret}
-  - {ats: greenhouse, slug: stripe,      name: Stripe}
-  - {ats: greenhouse, slug: databricks,  name: Databricks}
-  - {ats: greenhouse, slug: cloudflare,  name: Cloudflare}
-  - {ats: greenhouse, slug: figma,       name: Figma}
-  - {ats: greenhouse, slug: dropbox,     name: Dropbox}
-  - {ats: greenhouse, slug: coinbase,    name: Coinbase}
-  - {ats: greenhouse, slug: reddit,      name: Reddit}
-  - {ats: lever,      slug: voleon,      name: Voleon}
+  # --- Cybersecurity & Network Security ---
+  - {ats: greenhouse, slug: cloudsek,                       name: CloudSEK}
+  - {ats: greenhouse, slug: zscaler,                        name: Zscaler}
+  - {ats: greenhouse, slug: netskope,                       name: Netskope}
+  - {ats: greenhouse, slug: okta,                           name: Okta}
+  - {ats: greenhouse, slug: rubrik,                         name: Rubrik}
+  - {ats: greenhouse, slug: sumologic,                      name: Sumo Logic}
+  - {ats: greenhouse, slug: verkada,                        name: Verkada}
+  - {ats: greenhouse, slug: capco,                          name: Capco}
+  - {ats: ashby,      slug: netgear,                        name: NETGEAR}
+  - {ats: ashby,      slug: vanta,                          name: Vanta}
 
-  - {ats: ashby,      slug: openai,      name: OpenAI}
-  - {ats: ashby,      slug: ramp,        name: Ramp}
-  - {ats: ashby,      slug: linear,      name: Linear}
-  - {ats: ashby,      slug: vanta,       name: Vanta}
+  # --- Infrastructure, Cloud, Systems & Developer Platforms ---
+  - {ats: greenhouse, slug: datadog,                        name: Datadog}
+  - {ats: greenhouse, slug: elastic,                        name: Elastic}
+  - {ats: greenhouse, slug: mongodb,                        name: MongoDB}
+  - {ats: greenhouse, slug: purestorage,                    name: Pure Storage}
+  - {ats: greenhouse, slug: twilio,                         name: Twilio}
+  - {ats: greenhouse, slug: fivetran,                       name: Fivetran}
+  - {ats: greenhouse, slug: gitlab,                         name: GitLab}
+  - {ats: greenhouse, slug: canonical,                      name: Canonical (Ubuntu)}
+  - {ats: greenhouse, slug: fastly,                         name: Fastly}
+  - {ats: greenhouse, slug: smartsheet,                     name: Smartsheet}
+  - {ats: greenhouse, slug: druva,                          name: Druva}
+  - {ats: greenhouse, slug: thoughtworks,                   name: Thoughtworks}
+  - {ats: greenhouse, slug: hackerrank,                     name: HackerRank}
+  - {ats: greenhouse, slug: enterpret,                      name: Enterpret}
+  - {ats: greenhouse, slug: stripe,                         name: Stripe}
+  - {ats: greenhouse, slug: databricks,                     name: Databricks}
+  - {ats: greenhouse, slug: cloudflare,                     name: Cloudflare}
+  - {ats: greenhouse, slug: figma,                          name: Figma}
+  - {ats: greenhouse, slug: dropbox,                        name: Dropbox}
+  - {ats: greenhouse, slug: coinbase,                       name: Coinbase}
+  - {ats: greenhouse, slug: reddit,                         name: Reddit}
+  - {ats: greenhouse, slug: cockroachlabs,                  name: Cockroach Labs}
+  - {ats: greenhouse, slug: airtable,                       name: Airtable}
+  - {ats: greenhouse, slug: algolia,                        name: Algolia}
+  - {ats: greenhouse, slug: asana,                          name: Asana}
+  - {ats: greenhouse, slug: block,                          name: Block}
+  - {ats: greenhouse, slug: braze,                          name: Braze}
+  - {ats: greenhouse, slug: carta,                          name: Carta}
+  - {ats: greenhouse, slug: checkr,                         name: Checkr}
+  - {ats: greenhouse, slug: chime,                          name: Chime}
+  - {ats: greenhouse, slug: coursera,                       name: Coursera}
+  - {ats: greenhouse, slug: dataiku,                        name: Dataiku}
+  - {ats: greenhouse, slug: deliveroo,                      name: Deliveroo}
+  - {ats: greenhouse, slug: discord,                        name: Discord}
+  - {ats: greenhouse, slug: dremio,                         name: Dremio}
+  - {ats: greenhouse, slug: epicgames,                      name: Epic Games}
+  - {ats: greenhouse, slug: godaddy,                        name: GoDaddy}
+  - {ats: greenhouse, slug: gusto,                          name: Gusto}
+  - {ats: greenhouse, slug: instacart,                      name: Instacart}
+  - {ats: greenhouse, slug: klaviyo,                        name: Klaviyo}
+  - {ats: greenhouse, slug: launchdarkly,                   name: LaunchDarkly}
+  - {ats: greenhouse, slug: lyft,                           name: Lyft}
+  - {ats: greenhouse, slug: mattermost,                     name: Mattermost}
+  - {ats: greenhouse, slug: mixpanel,                       name: Mixpanel}
+  - {ats: greenhouse, slug: newrelic,                       name: New Relic}
+  - {ats: greenhouse, slug: pagerduty,                      name: PagerDuty}
+  - {ats: greenhouse, slug: pinterest,                      name: Pinterest}
+  - {ats: greenhouse, slug: robinhood,                      name: Robinhood}
+  - {ats: greenhouse, slug: roblox,                         name: Roblox}
+  - {ats: greenhouse, slug: starburst,                      name: Starburst}
+  - {ats: greenhouse, slug: workato,                        name: Workato}
+  - {ats: greenhouse, slug: zuora,                          name: Zuora}
+  - {ats: greenhouse, slug: anaplan,                        name: Anaplan}
+
+  # --- Indian Tech Hubs, Startups & Fintech ---
+  - {ats: greenhouse, slug: inmobi,                         name: InMobi}
+  - {ats: greenhouse, slug: razorpaysoftwareprivatelimited, name: Razorpay}
+  - {ats: greenhouse, slug: groww,                          name: Groww}
+  - {ats: greenhouse, slug: quince,                         name: Quince}
+  - {ats: greenhouse, slug: celonis,                        name: Celonis}
+  - {ats: greenhouse, slug: commerceiq,                     name: CommerceIQ}
+  - {ats: greenhouse, slug: porter,                         name: Porter}
+  - {ats: lever,      slug: fampay,                         name: Fam}
+  - {ats: lever,      slug: meesho,                         name: Meesho}
+  - {ats: lever,      slug: cred,                           name: CRED}
+  - {ats: lever,      slug: voleon,                         name: Voleon}
+
+  # --- Frontier AI, LLMs & Modern Developer Tools ---
+  - {ats: greenhouse, slug: anthropic,                      name: Anthropic}
+  - {ats: greenhouse, slug: scaleai,                        name: Scale AI}
+  - {ats: ashby,      slug: openai,                         name: OpenAI}
+  - {ats: ashby,      slug: cohere,                         name: Cohere}
+  - {ats: ashby,      slug: perplexity,                     name: Perplexity}
+  - {ats: ashby,      slug: cursor,                         name: Cursor (Anysphere)}
+  - {ats: ashby,      slug: notion,                         name: Notion}
+  - {ats: ashby,      slug: supabase,                       name: Supabase}
+  - {ats: ashby,      slug: langchain,                      name: LangChain}
+  - {ats: ashby,      slug: modal,                          name: Modal}
+  - {ats: ashby,      slug: pinecone,                       name: Pinecone}
+  - {ats: ashby,      slug: resend,                         name: Resend}
+  - {ats: ashby,      slug: runway,                         name: Runway}
+  - {ats: ashby,      slug: synthesia,                      name: Synthesia}
+  - {ats: ashby,      slug: warp,                           name: Warp}
+  - {ats: ashby,      slug: zapier,                         name: Zapier}
+  - {ats: ashby,      slug: deepl,                          name: DeepL}
+  - {ats: ashby,      slug: dust,                           name: Dust}
+  - {ats: ashby,      slug: ramp,                           name: Ramp}
+  - {ats: ashby,      slug: linear,                         name: Linear}
+  - {ats: ashby,      slug: ashby,                          name: Ashby}
+  - {ats: lever,      slug: neon,                           name: Neon}
+  - {ats: lever,      slug: outreach,                       name: Outreach}
+  - {ats: lever,      slug: wealthfront,                    name: Wealthfront}

@@ -28,8 +28,17 @@ def send(subject: str, html_body: str) -> None:
     msg.set_content("This digest is HTML. Open it in an HTML-capable client.")
     msg.add_alternative(html_body, subtype="html")
 
-    with smtplib.SMTP(host, port, timeout=30) as s:
-        s.starttls()
-        s.login(user, password)
-        s.send_message(msg)
-    print(f"  mailed -> {to_addr}")
+    attempts = 2
+    for attempt in range(attempts):
+        try:
+            with smtplib.SMTP(host, port, timeout=30) as s:
+                s.starttls()
+                s.login(user, password)
+                s.send_message(msg)
+            print(f"  mailed -> {to_addr}")
+            return
+        except smtplib.SMTPServerDisconnected:
+            if attempt == attempts - 1:
+                raise
+            import time
+            time.sleep(2)

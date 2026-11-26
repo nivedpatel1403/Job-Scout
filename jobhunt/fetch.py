@@ -1,6 +1,7 @@
 """Fetch jobs from public ATS APIs. No auth, no scraping, no ToS risk."""
 from __future__ import annotations
 
+import concurrent.futures
 import html
 import re
 import time
@@ -165,15 +166,33 @@ def fetch_board(ats: str, slug: str, company: str | None = None,
         return []
 
 
-def fetch_all(companies: Iterable[dict], sleep: float = 0.25) -> list[Job]:
+def fetch_all(companies: Iterable[dict], sleep: float = 0.0, max_workers: int = 10) -> list[Job]:
+    comp_list = [c for c in companies if isinstance(c, dict) and c.get("ats") and c.get("slug")]
+    if not comp_list:
+        return []
+
     jobs: list[Job] = []
-    with requests.Session() as session:
-        for c in companies:
-            if not isinstance(c, dict) or not c.get("ats") or not c.get("slug"):
-                continue
-            got = fetch_board(c["ats"], c["slug"], c.get("name"), session=session)
+    if max_workers <= 1:
+        with requests.Session() as session:
+            for c in comp_list:
+                got = fetch_board(c["ats"], c["slug"], c.get("name"), session=session)
+                if got:
+                    print(f"  {c.get('name') or c['slug']:<28} {len(got):>4} jobs  ({c['ats']})")
+                jobs.extend(got)
+                if sleep > 0:
+                    time.sleep(sleep)
+        return jobs
+
+    def _fetch_one(c: dict) -> tuple[dict, list[Job]]:
+        got = fetch_board(c["ats"], c["slug"], c.get("name"))
+        return c, got
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(_fetch_one, c) for c in comp_list]
+        for f in concurrent.futures.as_completed(futures):
+            c, got = f.result()
             if got:
                 print(f"  {c.get('name') or c['slug']:<28} {len(got):>4} jobs  ({c['ats']})")
             jobs.extend(got)
-            time.sleep(sleep)
+
     return jobs
