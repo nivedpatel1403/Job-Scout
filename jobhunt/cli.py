@@ -16,10 +16,10 @@ import yaml
 
 from . import digest as digest_mod
 from . import llm, mailer
-from .fetch import fetch_all
+from .fetch import fetch_all, fetch_configured
 from .mock import fetch_all_mock
 from .matching import prioritize
-from .prefilter import prefilter
+from .prefilter import dedupe_jobs, prefilter
 from .providers import LLMError, resolve
 from .store import Store, StoreError
 
@@ -158,31 +158,89 @@ def cmd_run(args) -> int:
     if profile is None:
         return 1
     store = Store(cfg.get("seen_file", "seen.json"))
-    filters = cfg.get("filters", {}) or {}
-    if getattr(args, "internship", False) or profile.get("seniority", "").lower() == "intern":
-        intern_cfg = cfg.get("internship_filters") or {}
-        filters = {**filters, **intern_cfg}
+    raw_filters = cfg.get("filters")
+    filters = dict(raw_filters) if isinstance(raw_filters, dict) else {}
+    if getattr(args, "internship", False) or (profile.get("seniority") or "").lower() == "intern":
+        intern_cfg = cfg.get("internship_filters")
+        if isinstance(intern_cfg, dict):
+            filters = {**filters, **intern_cfg}
 
     # ---- 1. fetch
     print("\n[1/5] fetching boards")
+    companies_file = cfg.get("companies_file") or "companies.yaml"
+    companies: list[dict] = []
     if args.mock:
         jobs = fetch_all_mock()
+        source_counts: dict[str, Any] = {"mock": len(jobs)}
+        if Path(companies_file).exists():
+            companies = _cfg(companies_file).get("companies") or []
     else:
-        companies = _cfg(cfg.get("companies_file", "companies.yaml")).get("companies") or []
-        if not companies:
-            print("companies.yaml has no entries")
-            return 1
-        jobs = fetch_all(companies)
+        sources_cfg = cfg.get("sources")
+        if isinstance(sources_cfg, dict) and sources_cfg:
+            if bool(sources_cfg.get("use_companies_file", True)) or Path(companies_file).exists():
+                companies = _cfg(companies_file).get("companies") or []
+            jobs, source_counts = fetch_configured(cfg, companies)
+        else:
+            companies = _cfg(companies_file).get("companies") or []
+            if not companies:
+                print("companies.yaml has no entries")
+                return 1
+            jobs = fetch_all(companies)
+            source_counts = {"ats_boards": len(jobs)}
+
+    raw_warnings = source_counts.get("warnings") or [] if isinstance(source_counts, dict) else []
+    if isinstance(raw_warnings, str):
+        raw_warnings = [raw_warnings]
+    if isinstance(raw_warnings, (list, tuple, set, frozenset)):
+        for w in raw_warnings:
+            if isinstance(w, str) and w.strip():
+                print(f"  ! {w.strip()}")
+
     scanned = len(jobs)
     if not scanned:
-        print("no postings fetched — check the slugs in companies.yaml")
-        return 1
+        print("no postings fetched from any source")
 
-    # ---- 2. prefilter + dedupe (deterministic, free, no LLM)
+    raw_recognized = cfg.get("recognized_companies")
+    if isinstance(raw_recognized, str):
+        rec_entries: list[Any] = [raw_recognized]
+    elif isinstance(raw_recognized, (list, tuple, set, frozenset)):
+        rec_entries = list(raw_recognized)
+    else:
+        rec_entries = []
+    company_names = [
+        c["name"] for c in companies
+        if isinstance(c, dict) and isinstance(c.get("name"), str)
+    ]
+    recognized: list[str] = []
+    seen_rec: set[str] = set()
+    for entry in rec_entries + company_names:
+        if not isinstance(entry, str):
+            continue
+        cleaned = entry.strip()
+        if not cleaned:
+            continue
+        key = " ".join(cleaned.lower().split())
+        if key not in seen_rec:
+            seen_rec.add(key)
+            recognized.append(cleaned)
+    if recognized:
+        filters["recognized_companies"] = recognized
+
+    # ---- 2. dedupe + prefilter (deterministic, free, no LLM)
     print("\n[2/5] filtering")
+    refresh = bool(getattr(args, "refresh", False))
+    if refresh:
+        dedupe_seen = {
+            k: v for k, v in store.data.items()
+            if isinstance(v, dict) and (v.get("applied") or v.get("emailed"))
+        }
+    else:
+        dedupe_seen = store.data
+    jobs = dedupe_jobs(jobs, dedupe_seen)
+    print(f"  dedupe: {scanned} -> {len(jobs)}")
     jobs = prefilter(jobs, filters)
     passed_filters = len(jobs)
-    if getattr(args, "refresh", False):
+    if refresh:
         jobs = [j for j in jobs if not store.data.get(j.job_id, {}).get("applied")
                 and not store.data.get(j.job_id, {}).get("emailed")]
         print(f"  refresh: {len(jobs)} available (applied/emailed jobs excluded)")
@@ -200,7 +258,8 @@ def cmd_run(args) -> int:
 
     if not jobs:
         subject, doc = digest_mod.build([], scanned, 0, store.stats(),
-                                       screened=0, passed_filters=passed_filters)
+                                       screened=0, passed_filters=passed_filters,
+                                       source_counts=source_counts)
         path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
         print(f"\nnothing new today. preview: {path}")
         sent = _deliver(args, subject, doc)
@@ -270,7 +329,8 @@ def cmd_run(args) -> int:
     print("\n[5/5] digest")
     subject, doc = digest_mod.build(shortlist, scanned, candidates, store.stats(),
                                    screened=sum(j.score is not None for j in jobs),
-                                   passed_filters=passed_filters)
+                                   passed_filters=passed_filters,
+                                   source_counts=source_counts)
     path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
     print(f"  wrote {path}")
 
