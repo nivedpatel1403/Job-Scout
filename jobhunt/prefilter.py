@@ -54,13 +54,13 @@ _FOREIGN_SUFFIX_RE = re.compile(
     r"\s*(?:[$€£¥₩]|(?<![a-zA-Z])(?:usd|eur|gbp|cad|aud|sgd|chf|jpy|aed|sar|myr|pln|sek|nok|dkk|czk|brl|mxn|zar|nzd|hkd|cny|twd)\b)",
     re.IGNORECASE,
 )
-# Preserve unknown uppercase currency codes without mistaking INR or LPA for currencies.
+# Preserve unknown uppercase currency codes without mistaking compensation labels for currencies.
 _UNKNOWN_CURRENCY_PREFIX_RE = re.compile(
-    rf"\b(?!INR\b|LPA\b)[A-Z]{{3}}\s*\d[\d,]*(?:\.\d+)?\s*(?:k|m|b|l)?\b"
+    rf"\b(?!INR\b|LPA\b|CTC\b)[A-Z]{{3}}\s*\d[\d,]*(?:\.\d+)?\s*(?:k|m|b|l)?\b"
     rf"(?:\s*{_RANGE_SEP}\s*(?:[A-Z]{{3}}\s*)?\d[\d,]*(?:\.\d+)?\s*(?:k|m|b|l)?\b)?"
 )
 _UNKNOWN_CURRENCY_SUFFIX_RE = re.compile(
-    r"\b\d[\d,]*(?:\.\d+)?(?:\s*(?:k|m|b|l))?\s+(?!INR\b|LPA\b)[A-Z]{3}\b"
+    r"\b\d[\d,]*(?:\.\d+)?(?:\s*(?:k|m|b|l))?\s+(?!INR\b|LPA\b|CTC\b)[A-Z]{3}\b"
 )
 
 _INR_CUR = r"(?:₹|(?<![a-zA-Z])(?:rs\.?|inr))"
@@ -107,7 +107,7 @@ _FUTURE_PAY_RE = re.compile(
     r"|conversion\s+to\s+full[- ]?time)\b"
     r"[^;\n)]{0,80}?\d[\d,]*(?:\.\d+)?\s*(?:lpa|lakhs?|lacs?|k|m|cr)?"
     r"[^\n]*?(?=[.!?](?:\s|$)|\bcurrent\s+(?:stipend|salary|pay)\b"
-    r"|\b(?:stipend|salary|pay)\s*(?::|-|is\b|of\b)|\n|$)",
+    r"|\b(?:stipend|salary|pay)\s*(?::|-|is\b|of\b|₹|rs\.?(?![a-z])|inr\b)|\n|$)",
     re.IGNORECASE,
 )
 
@@ -324,8 +324,7 @@ def _extract_annual_from_text(text: str) -> float | None:
     text = _strip_foreign_currency(text)
 
     # 1. LPA / Lakhs / Lacs (single or range, optional ₹/Rs./INR)
-    lpa_m = _LPA_RE.search(text)
-    if lpa_m:
+    for lpa_m in _LPA_RE.finditer(text):
         match_text = lpa_m.group(0)
         is_lpa = bool(re.search(r"\blpa\b", match_text, re.IGNORECASE))
         has_annual_unit = bool(re.search(_ANN_UNIT, match_text, re.IGNORECASE))
@@ -342,8 +341,7 @@ def _extract_annual_from_text(text: str) -> float | None:
             return max(v1, v2) * 100000.0
 
     # 2. Currency-prefixed 'L' shorthand requires annual context.
-    l_short_m = _L_SHORT_RE.search(text)
-    if l_short_m:
+    for l_short_m in _L_SHORT_RE.finditer(text):
         match_text = l_short_m.group(0)
         before = text[max(0, l_short_m.start() - 40):l_short_m.start()]
         has_annual_unit = bool(re.search(_ANN_UNIT, match_text, re.IGNORECASE))
@@ -479,7 +477,7 @@ def _extract_from_text(text: str) -> float | None:
 
     fortnightly_pattern = re.compile(
         rf"(?:(?:\bstipend\b|\bsalary\b)\s*(?:[:\-]\s*|of\b\s*)?)?(?:{_INR_CUR})?\s*"
-        rf"(\d+[\d,]*(?:\.\d+)?)\s*(k)?\s*"
+        rf"(\d+[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:{_INR_CUR})?\s*"
         rf"(?:(?:\/|\s*per|\s+a)\s*)?fortnight(?:ly)?\b",
         re.IGNORECASE,
     )

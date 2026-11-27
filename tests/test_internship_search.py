@@ -42,6 +42,7 @@ def _mk_job(
     ("Stipend: 30000", 30000.0),
     ("Stipend: ₹15,000 per fortnight", 32500.0),
     ("Stipend: 800 per fortnight", 800 * 26 / 12),
+    ("Stipend: 30,000 INR per fortnight", 30000 * 26 / 12),
     ("Salary: 500 - 800 per fortnight", 800 * 26 / 12),
     ("Stipend: ₹10,000 - ₹12,000 per week", 12000 * 52 / 12),
     ("₹1,000 - ₹2,000/week", 2000 * 52 / 12),
@@ -88,6 +89,13 @@ def test_future_pay_mask_stops_at_hyphenated_stipend_label():
         "PPO: 8 LPA; salary after conversion: 12 LPA; "
         "Stipend - ₹30,000/month"
     )
+
+    assert extract_stipend(None, description) == 30000.0
+    assert extract_annual(None, description) is None
+
+
+def test_future_pay_mask_stops_before_currency_prefixed_stipend():
+    description = "PPO 8 LPA; Stipend ₹30,000/month"
 
     assert extract_stipend(None, description) == 30000.0
     assert extract_annual(None, description) is None

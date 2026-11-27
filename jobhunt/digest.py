@@ -310,7 +310,7 @@ def has_http_failure(source_counts: dict | None) -> bool:
                 re.IGNORECASE,
             )
             or re.search(
-                r"->\s*[A-Za-z][A-Za-z0-9]*(?:Error|Exception|Timeout|Disconnected)\b",
+                r"->\s*(?:[A-Za-z][A-Za-z0-9]*)?(?:Error|Exception|Timeout|Disconnected)\b",
                 warning,
             )
         )

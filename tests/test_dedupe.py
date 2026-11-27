@@ -249,6 +249,31 @@ def test_dedupe_uses_persisted_application_url_across_sources(tmp_path):
     assert dedupe_jobs([jsearch_copy], store.data) == []
 
 
+def test_reloaded_store_location_dedupes_cross_source_copy(tmp_path):
+    applied = _mk_job(
+        job_id="greenhouse:acme:blr",
+        company="Acme",
+        title="Backend Engineer",
+        location="Bangalore",
+        url="https://greenhouse.example/jobs/blr",
+    )
+    copy = _mk_job(
+        job_id="workable:acme:blr-copy",
+        ats="workable",
+        company="Acme",
+        title="Backend Engineer",
+        location="Bengaluru",
+        url="https://workable.example/jobs/blr-copy",
+    )
+    path = tmp_path / "seen.json"
+    Store(path).record([applied], emailed=True)
+
+    reloaded = Store(path)
+
+    assert reloaded.data[applied.job_id]["location"] == "Bangalore"
+    assert dedupe_jobs([copy], reloaded.data) == []
+
+
 def test_locationless_incoming_job_does_not_suppress_later_location():
     locationless = _mk_job(
         job_id="feed:acme:1", company="Acme", title="Security Analyst",

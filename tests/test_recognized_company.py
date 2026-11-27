@@ -216,6 +216,9 @@ def test_foreign_currency_handling_and_gate_preservation():
 @pytest.mark.parametrize("salary,description,expected", [
     ("3.5 LPA", None, 350000.0),
     ("4 - 6 LPA", None, 600000.0),
+    ("CTC 4 LPA", None, 400000.0),
+    (None, "4.5 lakhs; CTC: 6 LPA", 600000.0),
+    (None, "₹4L; CTC ₹6L", 600000.0),
     ("₹32L – ₹48L per annum", None, 4800000.0),
     ("Rs. 4.5L", None, None),
     ("INR 6L", None, None),
@@ -240,6 +243,10 @@ def test_foreign_currency_handling_and_gate_preservation():
 ])
 def test_extract_annual_vs_extract_stipend_separation(salary, description, expected):
     assert extract_annual(salary, description) == expected
+
+
+def test_ctc_label_remains_available_to_monthly_salary_extraction():
+    assert extract_stipend("CTC 4 LPA", None) == pytest.approx(400000 / 12)
 
 
 def test_min_stipend_boundary_and_description_salary_population():

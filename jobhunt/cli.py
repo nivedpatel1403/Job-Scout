@@ -41,12 +41,18 @@ def _construct_unique_mapping(
     node: MappingNode,
     deep: bool = False,
 ) -> dict:
+    explicit_key_nodes = {
+        id(key_node)
+        for key_node, _ in node.value
+        if key_node.tag != "tag:yaml.org,2002:merge"
+    }
     loader.flatten_mapping(node)
     mapping = {}
+    explicit_keys = set()
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=deep)
         try:
-            duplicate = key in mapping
+            hash(key)
         except TypeError as e:
             raise ConstructorError(
                 "while constructing a mapping",
@@ -54,13 +60,16 @@ def _construct_unique_mapping(
                 "found an unhashable key",
                 key_node.start_mark,
             ) from e
-        if duplicate:
-            raise ConstructorError(
-                "while constructing a mapping",
-                node.start_mark,
-                f"found duplicate key {key!r}",
-                key_node.start_mark,
-            )
+        is_explicit = id(key_node) in explicit_key_nodes
+        if is_explicit:
+            if key in explicit_keys:
+                raise ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r}",
+                    key_node.start_mark,
+                )
+            explicit_keys.add(key)
         mapping[key] = loader.construct_object(value_node, deep=deep)
     return mapping
 

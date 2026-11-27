@@ -845,6 +845,13 @@ def test_invalid_feed_envelope_marks_search_incomplete():
     assert digest.has_http_failure(counts)
 
 
+@pytest.mark.parametrize("exception_name", ["Timeout", "ReadTimeout"])
+def test_bare_and_qualified_timeout_warnings_mark_search_incomplete(exception_name):
+    counts = {"warnings": [f"himalayas -> {exception_name}"]}
+
+    assert digest.has_http_failure(counts)
+
+
 def test_partial_results_with_transport_warning_mark_digest_incomplete():
     job = Job(
         "himalayas:1", "himalayas", "Acme", "Security Engineer",
