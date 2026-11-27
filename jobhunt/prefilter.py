@@ -36,7 +36,7 @@ _LEGAL_SUFFIXES = frozenset({
 _RANGE_SEP = r"(?:-|–|—|to)"
 _FOREIGN_CUR_TOKEN = (
     r"(?:(?<![a-zA-Z])(?:us|ca|au|nz|sg|hk)\s*[$]|[$€£¥₩]"
-    r"|\b(?:usd|eur|gbp|cad|aud|sgd|chf|jpy|aed|sar|myr|pln|sek|nok|dkk|czk|brl|mxn|zar|nzd|hkd)(?![a-zA-Z]))"
+    r"|\b(?:usd|eur|gbp|cad|aud|sgd|chf|jpy|aed|sar|myr|pln|sek|nok|dkk|czk|brl|mxn|zar|nzd|hkd|cny|twd)(?![a-zA-Z]))"
 )
 _FOREIGN_PREFIX_RE = re.compile(
     rf"{_FOREIGN_CUR_TOKEN}\s*\d[\d,]*(?:\.\d+)?\s*(?:k|m|b|l)?\b"
@@ -51,12 +51,21 @@ _FOREIGN_SUFFIX_RE = re.compile(
     r"\b\d[\d,]*(?:\.\d+)?(?:\s*(?:k|m|b))?"
     rf"(?:\s*{_RANGE_SEP}\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|m|b))?)?"
     rf"(?:\s*{_FOREIGN_PERIOD})?"
-    r"\s*(?:[$€£¥₩]|(?<![a-zA-Z])(?:usd|eur|gbp|cad|aud|sgd|chf|jpy|aed|sar|myr|pln|sek|nok|dkk|czk|brl|mxn|zar|nzd|hkd)\b)",
+    r"\s*(?:[$€£¥₩]|(?<![a-zA-Z])(?:usd|eur|gbp|cad|aud|sgd|chf|jpy|aed|sar|myr|pln|sek|nok|dkk|czk|brl|mxn|zar|nzd|hkd|cny|twd)\b)",
     re.IGNORECASE,
+)
+# Preserve unknown uppercase currency codes without mistaking INR or LPA for currencies.
+_UNKNOWN_CURRENCY_PREFIX_RE = re.compile(
+    rf"\b(?!INR\b|LPA\b)[A-Z]{{3}}\s*\d[\d,]*(?:\.\d+)?\s*(?:k|m|b|l)?\b"
+    rf"(?:\s*{_RANGE_SEP}\s*(?:[A-Z]{{3}}\s*)?\d[\d,]*(?:\.\d+)?\s*(?:k|m|b|l)?\b)?"
+)
+_UNKNOWN_CURRENCY_SUFFIX_RE = re.compile(
+    r"\b\d[\d,]*(?:\.\d+)?(?:\s*(?:k|m|b|l))?\s+(?!INR\b|LPA\b)[A-Z]{3}\b"
 )
 
 _INR_CUR = r"(?:₹|(?<![a-zA-Z])(?:rs\.?|inr))"
 _ANN_UNIT = r"(?:per\s*(?:annum|year|yr)|a\s*year|annually|yearly|p\.?a\.?|\/\s*(?:year|yr|annum))(?![a-z0-9_])"
+_WEEK_UNIT = r"(?:(?:\/|\bper\s+|\ba\s+)\s*(?:week|wk)s?\b|weekly\b)"
 _MONTH_UNIT_OPT_SEP = (
     r"(?:[ \t]*(?:\/[ \t]*|[ \t]+(?:per|a)[ \t]+)[ \t]*(?:month\b|monthly\b|mo\b|p\.?m\.?(?![a-z0-9_]))"
     r"|[ \t]+(?:monthly\b|p\.?m\.?(?![a-z0-9_])))"
@@ -86,6 +95,40 @@ _ANN_INR_SUFFIX_RE = re.compile(
     rf"\b(?:({_NUM_ANN})(?:\s*{_INR_CUR})?\s*{_RANGE_SEP}\s*)?({_NUM_ANN})[ \t]*{_INR_CUR}[ \t]*{_ANN_UNIT}",
     re.IGNORECASE,
 )
+
+# Conditional future pay (PPO, conversion offers) is not the pay for the role
+# being advertised. Mask it before parsing so it cannot satisfy the current
+# stipend floor or be compared against the annual floor.
+_FUTURE_PAY_RE = re.compile(
+    r"\b(?:PPO|pre[- ]?placement\s+offer"
+    r"|post[- ]?internship\s+(?:salary|pay|ctc|compensation)"
+    r"|salary\s+after\s+conversion"
+    r"|full[- ]?time\s+(?:offer|conversion)"
+    r"|conversion\s+to\s+full[- ]?time)\b"
+    r"[^;\n)]{0,80}?\d[\d,]*(?:\.\d+)?\s*(?:lpa|lakhs?|lacs?|k|m|cr)?"
+    r"[^\n]*?(?=[.!?](?:\s|$)|\bcurrent\s+(?:stipend|salary|pay)\b"
+    r"|\b(?:stipend|salary|pay)\s*(?::|-|is\b|of\b)|\n|$)",
+    re.IGNORECASE,
+)
+
+# "Unpaid" only means the role/stipend is unpaid. A benefit such as "unpaid
+# leave" must not zero out a stated stipend.
+_UNPAID_ROLE_RE = re.compile(
+    r"\b(?:this\s+|the\s+)?(?:internship|role|position|job|opportunity|placement)"
+    r"\s+(?:is|will\s+be|would\s+be)\s+unpaid\b"
+    r"|\bunpaid\s+(?:internship|role|position|job|opportunity|placement)\b"
+    r"|\b(?:stipend|salary|compensation|pay|remuneration)\s*[:\-]?\s*(?:is\s+)?unpaid\b"
+    r"|\b(?:without|no)\s+(?:a\s+|any\s+)?(?:stipend|salary|compensation|pay|remuneration)\b",
+    re.IGNORECASE,
+)
+
+_LOCATION_ALIASES = {
+    "bengaluru": "bangalore",
+    "bombay": "mumbai",
+    "madras": "chennai",
+    "calcutta": "kolkata",
+    "gurgaon": "gurugram",
+}
 
 
 def _normalize_url(url: str | None) -> str:
@@ -119,7 +162,8 @@ def _normalize_url(url: str | None) -> str:
     ]
     kept_params.sort(key=lambda kv: (kv[0].lower(), kv[0], kv[1]))
     query = urlencode(kept_params, doseq=False)
-    return urlunsplit((scheme, netloc, path, query, ""))
+    fragment = parts.fragment if parts.fragment.startswith("/") else ""
+    return urlunsplit((scheme, netloc, path, query, fragment))
 
 
 def _normalize_company(name: str | None) -> str:
@@ -139,6 +183,17 @@ def _normalize_company(name: str | None) -> str:
     return " ".join(tokens)
 
 
+def _normalize_recognition_name(name: str | None) -> str:
+    if not name or not isinstance(name, str):
+        return ""
+    no_parens = re.sub(r"\([^)]*\)", " ", name.lower())
+    base = no_parens if no_parens.strip() else name.lower()
+    tokens = re.sub(r"[^\w\s]|_", " ", base).split()
+    while len(tokens) > 1 and tokens[-1] in _LEGAL_SUFFIXES:
+        tokens.pop()
+    return " ".join(tokens)
+
+
 def _normalize_title(title: str | None) -> str:
     if not title or not isinstance(title, str):
         return ""
@@ -146,15 +201,35 @@ def _normalize_title(title: str | None) -> str:
     return " ".join(cleaned.split())
 
 
+def _normalize_location(location: str | None) -> str:
+    """Normalize city aliases while retaining every location component."""
+    if not location or not isinstance(location, str):
+        return ""
+    parts = {
+        _LOCATION_ALIASES.get(
+            " ".join(re.sub(r"[^\w\s]", " ", part.lower()).split()),
+            " ".join(re.sub(r"[^\w\s]", " ", part.lower()).split()),
+        )
+        for part in re.split(r"[,;/()]", location)
+        if part.strip()
+    }
+    return " ".join(sorted(parts))
+
+
 def dedupe_jobs(jobs: list[Job], seen_data: dict | None = None) -> list[Job]:
     """Cross-source deduplication keeping the first occurrence across three keys:
     1. Exact job_id match
     2. Normalized URL match
-    3. Normalized (company, title) match
+    3. Normalized (company, title, location) match
+
+    The location is required for tier 3. Two openings with the same title at the
+    same employer but different locations are separate requisitions, not a
+    duplicate, so they must both survive.
     """
     seen_ids: set[str] = set()
     seen_urls: set[str] = set()
-    seen_comp_titles: set[tuple[str, str]] = set()
+    seen_comp_titles: set[tuple[str, str, str]] = set()
+    seen_comp_sources: dict[tuple[str, str, str], set[str]] = {}
 
     if isinstance(seen_data, dict):
         for jid, row in seen_data.items():
@@ -168,8 +243,15 @@ def dedupe_jobs(jobs: list[Job], seen_data: dict | None = None) -> list[Job]:
                     seen_urls.add(norm_url)
                 norm_comp = _normalize_company(row.get("company"))
                 norm_title = _normalize_title(row.get("title"))
+                norm_loc = _normalize_location(row.get("location"))
                 if norm_comp and norm_title:
-                    seen_comp_titles.add((norm_comp, norm_title))
+                    if norm_loc:
+                        key = (norm_comp, norm_title, norm_loc)
+                        seen_comp_titles.add(key)
+                        # Store rows retain the ATS in the stable job_id prefix.
+                        source = jid.split(":", 1)[0].lower() if isinstance(jid, str) else ""
+                        if source:
+                            seen_comp_sources.setdefault(key, set()).add(source)
 
     kept: list[Job] = []
     for j in jobs:
@@ -177,34 +259,53 @@ def dedupe_jobs(jobs: list[Job], seen_data: dict | None = None) -> list[Job]:
         norm_url = _normalize_url(j.url)
         norm_comp = _normalize_company(j.company)
         norm_title = _normalize_title(j.title)
+        norm_loc = _normalize_location(j.location)
+        source = j.ats.strip().lower() if isinstance(j.ats, str) else ""
 
         if jid and jid in seen_ids:
             continue
         if norm_url and norm_url in seen_urls:
             continue
-        if norm_comp and norm_title and (norm_comp, norm_title) in seen_comp_titles:
-            continue
-
+        if norm_comp and norm_title:
+            key = (norm_comp, norm_title, norm_loc)
+            if norm_loc and key in seen_comp_titles:
+                # Different IDs on the same board are separate requisitions.
+                if not source or source not in seen_comp_sources.get(key, set()):
+                    continue
         kept.append(j)
         if jid:
             seen_ids.add(jid)
         if norm_url:
             seen_urls.add(norm_url)
-        if norm_comp and norm_title:
-            seen_comp_titles.add((norm_comp, norm_title))
+        if norm_comp and norm_title and norm_loc:
+            key = (norm_comp, norm_title, norm_loc)
+            seen_comp_titles.add(key)
+            if source:
+                seen_comp_sources.setdefault(key, set()).add(source)
 
     return kept
 
 
 def _strip_foreign_currency(text: str) -> str:
+    text = _UNKNOWN_CURRENCY_PREFIX_RE.sub(" ", text)
+    text = _UNKNOWN_CURRENCY_SUFFIX_RE.sub(" ", text)
     text = _FOREIGN_PREFIX_RE.sub(" ", text)
     return _FOREIGN_SUFFIX_RE.sub(" ", text)
+
+
+def _strip_future_pay(text: str) -> str:
+    return _FUTURE_PAY_RE.sub(" ", text)
 
 
 def _has_foreign_currency(text: str | None) -> bool:
     if not text or not isinstance(text, str):
         return False
-    return bool(_FOREIGN_PREFIX_RE.search(text) or _FOREIGN_SUFFIX_RE.search(text))
+    return bool(
+        _FOREIGN_PREFIX_RE.search(text)
+        or _FOREIGN_SUFFIX_RE.search(text)
+        or _UNKNOWN_CURRENCY_PREFIX_RE.search(text)
+        or _UNKNOWN_CURRENCY_SUFFIX_RE.search(text)
+    )
 
 
 def _parse_ann_num(raw: str | None) -> float:
@@ -219,21 +320,43 @@ def _parse_ann_num(raw: str | None) -> float:
 def _extract_annual_from_text(text: str) -> float | None:
     if not text or not text.strip():
         return None
+    text = _strip_future_pay(text)
     text = _strip_foreign_currency(text)
 
     # 1. LPA / Lakhs / Lacs (single or range, optional ₹/Rs./INR)
     lpa_m = _LPA_RE.search(text)
     if lpa_m:
-        v1 = float(lpa_m.group(1)) if lpa_m.group(1) else 0.0
-        v2 = float(lpa_m.group(2))
-        return max(v1, v2) * 100000.0
+        match_text = lpa_m.group(0)
+        is_lpa = bool(re.search(r"\blpa\b", match_text, re.IGNORECASE))
+        has_annual_unit = bool(re.search(_ANN_UNIT, match_text, re.IGNORECASE))
+        before = text[max(0, lpa_m.start() - 40):lpa_m.start()]
+        has_annual_context = bool(re.search(
+            r"\b(?:ctc|salary\s+package|annual(?:ly)?\s+(?:salary|compensation|pay|package)"
+            r"|(?:salary|compensation|pay|package)\s+(?:per\s+annum|per\s+year|annually|yearly))\b",
+            before,
+            re.IGNORECASE,
+        ))
+        if is_lpa or has_annual_unit or has_annual_context:
+            v1 = float(lpa_m.group(1)) if lpa_m.group(1) else 0.0
+            v2 = float(lpa_m.group(2))
+            return max(v1, v2) * 100000.0
 
-    # 2. Currency-prefixed 'L' shorthand (e.g. "₹32L – ₹48L", "Rs. 4.5L")
+    # 2. Currency-prefixed 'L' shorthand requires annual context.
     l_short_m = _L_SHORT_RE.search(text)
     if l_short_m:
-        v1 = float(l_short_m.group(1)) if l_short_m.group(1) else 0.0
-        v2 = float(l_short_m.group(2))
-        return max(v1, v2) * 100000.0
+        match_text = l_short_m.group(0)
+        before = text[max(0, l_short_m.start() - 40):l_short_m.start()]
+        has_annual_unit = bool(re.search(_ANN_UNIT, match_text, re.IGNORECASE))
+        has_annual_context = bool(re.search(
+            r"\b(?:ctc|salary\s+package|annual(?:ly)?\s+(?:salary|compensation|pay|package)"
+            r"|(?:salary|compensation|pay|package)\s+(?:per\s+annum|per\s+year|annually|yearly))\b",
+            before,
+            re.IGNORECASE,
+        ))
+        if has_annual_unit or has_annual_context:
+            v1 = float(l_short_m.group(1)) if l_short_m.group(1) else 0.0
+            v2 = float(l_short_m.group(2))
+            return max(v1, v2) * 100000.0
 
     # 3. Explicit annual INR amounts (e.g. "INR 480000 per annum", "₹ 3,60,000 p.a.", "₹400,000 - ₹600,000/yr")
     ann_m = _ANN_INR_RE.search(text)
@@ -262,54 +385,40 @@ def _build_recognized_set(names: Any) -> set[str]:
     else:
         return set()
 
-    recognized: set[str] = set()
-    for entry in items:
-        if not isinstance(entry, str):
-            continue
-        raw_low = " ".join(entry.lower().split())
-        if not raw_low:
-            continue
-        recognized.add(raw_low)
-
-        no_parens = re.sub(r"\([^)]*\)", " ", raw_low)
-        base = no_parens if no_parens.strip() else raw_low
-        base_clean = re.sub(r"(?<=\w)[.&'](?=\w)", "", base)
-        tokens = re.sub(r"[^\w\s]|_", " ", base_clean).split()
-        if tokens:
-            recognized.add(" ".join(tokens))
-            stripped = list(tokens)
-            while len(stripped) > 1 and stripped[-1] in _LEGAL_SUFFIXES:
-                stripped.pop()
-            recognized.add(" ".join(stripped))
-
-    return recognized
+    return {
+        normalized
+        for entry in items
+        if isinstance(entry, str)
+        if (normalized := _normalize_recognition_name(entry))
+    }
 
 
-def _compile_recognized_pattern(recognized_set: set[str]) -> re.Pattern | None:
-    if not recognized_set:
-        return None
-    alts = "|".join(re.escape(r) for r in sorted(recognized_set, key=len, reverse=True))
-    return re.compile(rf"(?<!\w)(?:{alts})(?!\w)")
+def _build_recognized_compact_set(recognized_set: set[str]) -> set[str]:
+    return {
+        compact
+        for name in recognized_set
+        if (compact := re.sub(r"[^a-z0-9]", "", name))
+    }
 
 
 def _is_recognized(
     company: str | None,
     recognized_set: set[str],
-    _pattern: re.Pattern | None = None,
+    recognized_compact_set: set[str] | None = None,
 ) -> bool:
+    """Match exact normalized employer names, including legal suffix variants."""
     if not company or not isinstance(company, str) or not recognized_set:
         return False
-    raw_low = " ".join(company.lower().split())
-    if not raw_low:
+    comp_norm = _normalize_recognition_name(company)
+    if not comp_norm:
         return False
-    raw_clean = re.sub(r"(?<=\w)[.&'](?=\w)", "", raw_low)
-    punct_norm = " ".join(re.sub(r"[^\w\s]|_", " ", raw_clean).split())
-    if raw_low in recognized_set or (punct_norm and punct_norm in recognized_set):
-        return True
-    pat = _pattern if _pattern is not None else _compile_recognized_pattern(recognized_set)
-    if pat is None:
-        return False
-    return bool(pat.search(raw_low) or (punct_norm and pat.search(punct_norm)))
+    comp_compact = re.sub(r"[^a-z0-9]", "", comp_norm)
+    compact_names = (
+        recognized_compact_set
+        if recognized_compact_set is not None
+        else _build_recognized_compact_set(recognized_set)
+    )
+    return comp_norm in recognized_set or comp_compact in compact_names
 
 
 def _any_match(patterns: list[str], text: str) -> bool:
@@ -337,11 +446,95 @@ def _extract_from_text(text: str) -> float | None:
         return 0.0
     cleaned = re.sub(r"\bpaid\s*(?:/|\s+or\s+)\s*unpaid\b", "", text, flags=re.IGNORECASE)
     cleaned = re.sub(r"\b(?:not|non)\s+(?:an?\s+)?unpaid\b", "", cleaned, flags=re.IGNORECASE)
-    if re.search(r"\bunpaid\b", cleaned, re.IGNORECASE):
+    if _UNPAID_ROLE_RE.search(cleaned):
         return 0.0
+
+    # Mask conditional future pay before looking for the current stipend.
+    text = _strip_future_pay(text)
 
     # Mask non-INR currency spans so foreign pay (e.g. "$5000/month") never leaks as INR
     text = _strip_foreign_currency(text)
+
+    # Compare fortnightly compensation to monthly floors as a monthly average.
+    fortnightly_range_pattern = re.compile(
+        rf"(?:(?:\bstipend\b|\bsalary\b)\s*(?:[:\-]\s*|of\b\s*)?)?(?:{_INR_CUR})?\s*"
+        rf"(\d+[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:{_INR_CUR})?\s*{_RANGE_SEP}\s*"
+        rf"(?:{_INR_CUR})?\s*(\d+[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:{_INR_CUR})?\s*"
+        rf"(?:(?:\/|\s*per|\s+a)\s*)?fortnight(?:ly)?\b",
+        re.IGNORECASE,
+    )
+    for fortnightly_range in fortnightly_range_pattern.finditer(text):
+        amounts = []
+        for value, thousands in (
+            (fortnightly_range.group(1), fortnightly_range.group(2)),
+            (fortnightly_range.group(3), fortnightly_range.group(4)),
+        ):
+            amount = float(value.replace(",", ""))
+            amounts.append(amount * (1000.0 if thousands else 1.0))
+        has_label = bool(re.search(r"\b(stipend|salary)\b", fortnightly_range.group(0), re.IGNORECASE))
+        has_currency = bool(re.search(_INR_CUR, fortnightly_range.group(0), re.IGNORECASE))
+        has_k_suffix = fortnightly_range.group(2) is not None or fortnightly_range.group(4) is not None
+        if has_label or has_currency or has_k_suffix or max(amounts) >= 1000.0:
+            return max(amounts) * 26.0 / 12.0
+
+    fortnightly_pattern = re.compile(
+        rf"(?:(?:\bstipend\b|\bsalary\b)\s*(?:[:\-]\s*|of\b\s*)?)?(?:{_INR_CUR})?\s*"
+        rf"(\d+[\d,]*(?:\.\d+)?)\s*(k)?\s*"
+        rf"(?:(?:\/|\s*per|\s+a)\s*)?fortnight(?:ly)?\b",
+        re.IGNORECASE,
+    )
+    for fortnightly in fortnightly_pattern.finditer(text):
+        amount = float(fortnightly.group(1).replace(",", ""))
+        if fortnightly.group(2):
+            amount *= 1000.0
+        has_label = bool(re.search(r"\b(stipend|salary)\b", fortnightly.group(0), re.IGNORECASE))
+        has_currency = bool(re.search(_INR_CUR, fortnightly.group(0), re.IGNORECASE))
+        has_k_suffix = fortnightly.group(2) is not None
+        if has_label or has_currency or has_k_suffix or amount >= 1000.0:
+            return amount * 26.0 / 12.0
+
+    weekly_range_pattern = re.compile(
+        rf"(?:(?:\bstipend\b|\bsalary\b)\s*(?:[:\-]\s*|of\b\s*)?)?(?:{_INR_CUR})?\s*"
+        rf"(\d+[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:{_INR_CUR})?\s*{_RANGE_SEP}\s*"
+        rf"(?:{_INR_CUR})?\s*(\d+[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:{_INR_CUR})?\s*"
+        rf"{_WEEK_UNIT}",
+        re.IGNORECASE,
+    )
+    for weekly_range in weekly_range_pattern.finditer(text):
+        amounts = []
+        for value, thousands in (
+            (weekly_range.group(1), weekly_range.group(2)),
+            (weekly_range.group(3), weekly_range.group(4)),
+        ):
+            amount = float(value.replace(",", ""))
+            amounts.append(amount * (1000.0 if thousands else 1.0))
+        has_label = bool(re.search(r"\b(stipend|salary)\b", weekly_range.group(0), re.IGNORECASE))
+        has_currency = bool(re.search(_INR_CUR, weekly_range.group(0), re.IGNORECASE))
+        has_k_suffix = weekly_range.group(2) is not None or weekly_range.group(4) is not None
+        if has_label or has_currency or has_k_suffix or max(amounts) >= 1000.0:
+            return max(amounts) * 52.0 / 12.0
+
+    weekly_pattern = re.compile(
+        rf"(?:(?:\bstipend\b|\bsalary\b)\s*(?:[:\-]\s*|of\b\s*)?)?(?:{_INR_CUR})?\s*"
+        rf"(\d+[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:{_INR_CUR})?\s*{_WEEK_UNIT}",
+        re.IGNORECASE,
+    )
+    for weekly in weekly_pattern.finditer(text):
+        amount = float(weekly.group(1).replace(",", ""))
+        if weekly.group(2):
+            amount *= 1000.0
+        has_label = bool(re.search(r"\b(stipend|salary)\b", weekly.group(0), re.IGNORECASE))
+        has_currency = bool(re.search(_INR_CUR, weekly.group(0), re.IGNORECASE))
+        if has_label or has_currency or weekly.group(2) or amount >= 1000.0:
+            return amount * 52.0 / 12.0
+
+    # 0. Explicit monthly lakh amount: "Stipend: ₹1 lakh per month", "1.2 lakhs/month"
+    monthly_lakh_m = re.search(
+        rf"(?:{_INR_CUR})?\s*(\d+(?:\.\d+)?)\s*(?:lakhs?|lacs?|l(?![a-z0-9_]|-[a-zA-Z]))\s*"
+        rf"(?:\/|\s*per|\s*a)\s*(?:month|monthly\b|mo\b|p\.?m\.?(?![a-z0-9_]))",
+        text, re.IGNORECASE)
+    if monthly_lakh_m:
+        return float(monthly_lakh_m.group(1)) * 100000.0
 
     # 1. Monthly compensation range (e.g. Stipend: 25,000 - 35,000 / month, 25k to 35k pm)
     # Must have explicit compensation indicators (stipend/salary prefix, currency, 'k', or /month)
@@ -351,7 +544,7 @@ def _extract_from_text(text: str) -> float | None:
     for m in re.finditer(
         rf"(?:(?:\bstipend\b|\bsalary\b)\s*[:\-]?)?\s*(?:{_INR_CUR})?\s*(?<![\d.])(\d+[\d,]*(?:\.\d+)?)\s*(k)?(?:\s*{_INR_CUR})?\s*{_RANGE_SEP}\s*(?:{_INR_CUR})?\s*(\d+[\d,]*(?:\.\d+)?)\s*(k)?(?:\s*{_INR_CUR})?\s*(?:(?:\/|\s*per|\s+a)?\s*(?:month|monthly\b|mo\b|p\.?m\.?(?![a-z0-9_])))?",
         text, re.IGNORECASE):
-        if re.match(r"\s*" + _ANN_UNIT, text[m.end():], re.IGNORECASE):
+        if re.match(r"\s*(?:" + _ANN_UNIT + "|" + _WEEK_UNIT + r")", text[m.end():], re.IGNORECASE):
             skipped_ann_spans.append((m.start(), m.end()))
             continue
         has_label = bool(re.search(r"\b(stipend|salary)\b", m.group(0), re.IGNORECASE))
@@ -386,10 +579,14 @@ def _extract_from_text(text: str) -> float | None:
             rf"\s*(?:{_ANN_UNIT}|{_RANGE_SEP}\s*(?:{_INR_CUR}\s*)?\d+[\d,]*(?:\.\d+)?\s*(?:k\b)?(?:\s*{_INR_CUR})?\s*{_ANN_UNIT})",
             text[m.end():], re.IGNORECASE):
             continue
+        if re.match(
+            r"\s*(?:lakhs?|lacs?|lpa\b|l(?![a-z0-9_]|-[a-zA-Z]))",
+            text[m.end():], re.IGNORECASE):
+            continue
         val = float(m.group(1).replace(",", ""))
         if m.group(2):
             val *= 1000.0
-        if val >= 1000.0:
+        if val >= 0.0:
             return val
 
     # 3. Explicit monthly currency: "₹30,000 / month", "Rs. 40,000 pm", "INR 50,000 per month"
@@ -452,6 +649,25 @@ def extract_annual(salary: str | None, description: str | None) -> float | None:
     return None
 
 
+def _is_india_timezone_offset(value: Any) -> bool:
+    normalized = str(value).strip().lower()
+    if normalized in {
+        "asia/kolkata", "asia/calcutta", "india standard time",
+    }:
+        return True
+    normalized = re.sub(r"^(?:utc|gmt)", "", normalized).strip()
+    clock = re.fullmatch(r"([+-]?)(\d{1,2}):(\d{2})", normalized)
+    if clock:
+        sign = -1 if clock.group(1) == "-" else 1
+        offset = sign * (int(clock.group(2)) + int(clock.group(3)) / 60)
+    else:
+        try:
+            offset = float(normalized)
+        except ValueError:
+            return False
+    return offset == 5.5
+
+
 def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
     inc = cfg.get("include_titles") or [r"."]
     exc = cfg.get("exclude_titles") or []
@@ -480,15 +696,28 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
 
     recognized_raw = cfg.get("recognized_companies")
     recognized_set = _build_recognized_set(recognized_raw) if recognized_raw is not None else None
-    recognized_re = _compile_recognized_pattern(recognized_set) if recognized_set else None
+    recognized_compact_set = (
+        _build_recognized_compact_set(recognized_set)
+        if recognized_set is not None else set()
+    )
 
     kept, stats = [], {"title": 0, "location": 0, "age": 0}
     for j in jobs:
         title = j.title or ""
 
-        if internship_only and not re.search(r"\b(intern(?:ship)?|trainee|apprentice)\b", title, re.IGNORECASE):
-            stats["title"] += 1
-            continue
+        if internship_only:
+            internship_pattern = r"\b(intern(?:ship)?|trainee|apprentice)\b"
+            internship_role = bool(
+                re.search(internship_pattern, title, re.IGNORECASE)
+                or re.search(
+                    internship_pattern,
+                    j.employment_type or "",
+                    re.IGNORECASE,
+                )
+            )
+            if not internship_role:
+                stats["title"] += 1
+                continue
 
         if not _any_match(inc, title) or (exc and _any_match(exc, title)):
             stats["title"] += 1
@@ -496,13 +725,40 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
 
         if locs:
             location = (j.location or "").lower().strip()
-            local = any(re.search(r"(?<!\w)" + re.escape(l) + r"(?!\w)", location) for l in locs)
+            def matches_location(value: str) -> bool:
+                return any(
+                    re.search(r"(?<!\w)" + re.escape(l) + r"(?!\w)", value)
+                    for l in locs
+                )
+
+            location_restrictions = getattr(j, "location_restrictions", ())
+            timezone_restrictions = getattr(j, "timezone_restrictions", ())
+            country_unrestricted = bool(location_restrictions) and all(
+                set(re.findall(r"[a-z]+", str(part).lower())) <= GLOBAL_REMOTE_WORDS
+                for part in location_restrictions
+            )
+            country_allowed = (
+                not location_restrictions or country_unrestricted
+                or any(matches_location(str(part).lower()) for part in location_restrictions)
+            )
+            timezone_allowed = True
+            if timezone_restrictions:
+                timezone_allowed = any(
+                    _is_india_timezone_offset(offset)
+                    for offset in timezone_restrictions
+                )
+            local = matches_location(location)
             remote = any(h in location or h in title.lower() for h in REMOTE_HINTS)
             location_words = set(re.findall(r"[a-z]+", location))
             # A foreign country named alongside "remote" is still a country
             # restriction. Accept the configured region or unrestricted remote.
             unrestricted = not location_words or location_words <= GLOBAL_REMOTE_WORDS
-            if not local and not (allow_remote and remote and unrestricted):
+            eligible_local = local and country_allowed and timezone_allowed
+            eligible_remote = (
+                allow_remote and remote and unrestricted
+                and country_allowed and timezone_allowed
+            )
+            if not eligible_local and not eligible_remote:
                 stats["location"] += 1
                 continue
 
@@ -512,7 +768,8 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
                 stats["age"] += 1
                 continue
 
-        if min_stipend is not None or min_annual is not None or recognized_set is not None:
+        if (min_stipend is not None or min_annual is not None
+                or require_min_stipend or recognized_set is not None):
             stipend = extract_stipend(j.salary, j.description)
             annual = extract_annual(j.salary, j.description)
 
@@ -521,18 +778,22 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
                 continue
 
             if min_stipend is not None and stipend is not None:
-                if stipend <= min_stipend:
+                if stipend < min_stipend:
                     stats["stipend"] = stats.get("stipend", 0) + 1
                     continue
                 if not j.salary or extract_stipend(j.salary, None) is None:
                     j.salary = f"₹{int(stipend):,}/mo"
 
+            # require_min_stipend must work even without a numeric floor.
+            if require_min_stipend and (stipend is None or stipend <= 0) and (
+                annual is None or annual <= 0
+            ):
+                stats["stipend"] = stats.get("stipend", 0) + 1
+                continue
+
             if stipend is None and annual is None:
-                if require_min_stipend:
-                    stats["stipend"] = stats.get("stipend", 0) + 1
-                    continue
-                elif recognized_set is not None:
-                    if not _is_recognized(j.company, recognized_set, recognized_re):
+                if recognized_set is not None:
+                    if not _is_recognized(j.company, recognized_set, recognized_compact_set):
                         stats["unrecognized_no_pay"] = stats.get("unrecognized_no_pay", 0) + 1
                         continue
                     if not j.salary or not _has_foreign_currency(j.salary):

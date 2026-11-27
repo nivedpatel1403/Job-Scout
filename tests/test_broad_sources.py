@@ -217,6 +217,32 @@ def test_smartrecruiters_failed_detail_attempt_counts_toward_limit():
     assert session.get.call_count == 2
     assert any("HTTP 503" in warning for warning in warnings)
 
+
+def test_smartrecruiters_does_not_retry_detail_id_on_a_later_page():
+    first_page = _mk_response(200, {
+        "content": [{"id": "sr-303", "name": "Engineer", "ref": "detail-ref"}],
+        "totalFound": 2,
+    })
+    second_page = _mk_response(200, {
+        "content": [{"id": "sr-303", "name": "Engineer", "ref": "detail-ref"}],
+        "totalFound": 2,
+    })
+    session = Mock(get=Mock(side_effect=[
+        first_page,
+        requests.ReadTimeout("detail timed out"),
+        second_page,
+    ]))
+    warnings = []
+
+    jobs = fetch._fetch_smartrecruiters_board(
+        "cloudco", "CloudCo", session, warnings, max_pages=2, max_details=2,
+    )
+
+    assert [job.job_id for job in jobs] == ["smartrecruiters:cloudco:sr-303"]
+    assert session.get.call_count == 3
+    assert warnings == ["smartrecruiters/cloudco/sr-303 details -> ReadTimeout"]
+
+
 def test_parse_recruitee():
     body = {
         "offers": [
@@ -312,6 +338,33 @@ def test_parse_remotive():
     assert jobs[2].location == "USA Only"
 
 
+def test_ashby_blank_job_url_uses_trimmed_apply_url_for_id_and_link():
+    jobs = fetch.parse_ashby("acme", "Acme", {"jobs": [{
+        "title": "Security Engineer",
+        "jobUrl": "  ",
+        "applyUrl": " https://jobs.example/apply/1 ",
+    }]})
+
+    assert len(jobs) == 1
+    assert jobs[0].job_id == "ashby:acme:https://jobs.example/apply/1"
+    assert jobs[0].url == "https://jobs.example/apply/1"
+
+
+@pytest.mark.parametrize(("body", "expected_warnings"), [
+    ({"jobs": []}, []),
+    ({"jobs": "not-a-list"}, ["greenhouse/acme -> invalid response envelope"]),
+])
+def test_ats_fetch_validates_response_envelope(body, expected_warnings):
+    session = Mock()
+    session.get.return_value = _mk_response(200, body)
+    warnings = []
+
+    assert fetch_board(
+        "greenhouse", "acme", session=session, warnings=warnings,
+    ) == []
+    assert warnings == expected_warnings
+
+
 def test_parse_himalayas():
     body = {
         "jobs": [
@@ -368,23 +421,31 @@ def test_parse_himalayas():
     assert jobs[2].url == "https://himalayas.app/jobs/3"
 
 
-@pytest.mark.parametrize("offset,expected", [
-    (5.5, "India (Remote)"),
-    ("5.5", "India (Remote)"),
-    (5, "UTC+5 (Remote)"),
+@pytest.mark.parametrize("country_restrictions,offsets,expected", [
+    (["IN"], [5.5], "India (Remote)"),
+    (["IN"], [5], "India (Remote)"),
+    ([], [5.5], "Remote"),
+    ([], [5.5, 5], "Remote"),
 ])
-def test_himalayas_timezone_restrictions_apply_with_or_without_country(offset, expected):
+def test_himalayas_timezone_restrictions_are_separate_from_country_label(
+    country_restrictions, offsets, expected,
+):
     job = parse_himalayas({"jobs": [{
         "id": "tz-role",
         "title": "Software Engineer",
         "companyName": "CloudScale",
-        "locationRestrictions": ["IN"],
-        "timezoneRestrictions": [offset],
+        "locationRestrictions": country_restrictions,
+        "timezoneRestrictions": offsets,
         "employmentType": "Intern",
     }]})[0]
 
     assert job.location == expected
     assert job.employment_type == "Intern"
+    assert job.location_restrictions == tuple(
+        "India" if country == "IN" else country
+        for country in country_restrictions
+    )
+    assert job.timezone_restrictions == tuple(f"UTC{offset:+g}" for offset in offsets)
 
 
 def test_himalayas_timezone_restrictions_do_not_exclude_india_when_empty():
@@ -397,6 +458,44 @@ def test_himalayas_timezone_restrictions_do_not_exclude_india_when_empty():
     }]})[0]
 
     assert job.location == "India (Remote)"
+
+
+def test_himalayas_timezone_eligibility_is_independent_of_remote_label():
+    jobs = parse_himalayas({"jobs": [
+        {
+            "id": "india-offset",
+            "title": "Software Engineer",
+            "locationRestrictions": [],
+            "timezoneRestrictions": [5.5],
+        },
+        {
+            "id": "other-offset",
+            "title": "Software Engineer",
+            "locationRestrictions": [],
+            "timezoneRestrictions": [-8],
+        },
+        {
+            "id": "unrestricted",
+            "title": "Software Engineer",
+            "locationRestrictions": [],
+            "timezoneRestrictions": [],
+        },
+        {
+            "id": "country-conflict",
+            "title": "Software Engineer",
+            "locationRestrictions": ["US"],
+            "timezoneRestrictions": [5.5],
+        },
+    ]})
+
+    assert [job.location for job in jobs] == [
+        "Remote", "Remote", "Remote", "US (Remote)",
+    ]
+    assert prefilter(jobs, {
+        "include_titles": [r"."],
+        "locations": ["india"],
+        "allow_remote": True,
+    }) == [jobs[0], jobs[2]]
 
 
 def test_himalayas_fortnightly_salary_preserves_period():
@@ -583,11 +682,15 @@ def test_malformed_ats_entries_are_skipped_without_blocking_valid_boards(monkeyp
         },
     }, [
         {"name": "Bad", "ats": [], "slug": "bad"},
+        {"name": [], "ats": "greenhouse", "slug": "fallback-name"},
         {"name": "Good", "ats": "greenhouse", "slug": "good"},
     ])
 
     assert jobs == []
-    assert seen == [{"name": "Good", "ats": "greenhouse", "slug": "good"}]
+    assert seen == [
+        {"name": "fallback-name", "ats": "greenhouse", "slug": "fallback-name"},
+        {"name": "Good", "ats": "greenhouse", "slug": "good"},
+    ]
 
 
 def test_fetch_all_skips_non_string_ats_values():
@@ -595,6 +698,168 @@ def test_fetch_all_skips_non_string_ats_values():
         {"name": "Bad", "ats": [], "slug": "bad"},
         {"name": "Also Bad", "ats": {}, "slug": "also-bad"},
     ]) == []
+
+
+def test_fetch_all_uses_slug_for_malformed_company_name(monkeypatch):
+    seen = []
+
+    def fake_fetch_board(ats, slug, company=None, session=None, warnings=None):
+        seen.append((slug, company))
+        return []
+
+    monkeypatch.setattr(fetch, "fetch_board", fake_fetch_board)
+
+    assert fetch_all([
+        {"name": {"not": "a string"}, "ats": "greenhouse", "slug": "safe-slug"},
+    ], max_workers=1) == []
+    assert seen == [("safe-slug", "safe-slug")]
+
+
+def test_fetch_all_result_order_prefers_description_before_stable_tiebreaker(monkeypatch):
+    from jobhunt.prefilter import dedupe_jobs
+    from threading import Event
+
+    sparse = Job(
+        "greenhouse:acme:1", "greenhouse", "Acme", "Security Engineer",
+        "Bangalore", "https://jobs.example/sparse", "",
+    )
+    detailed = Job(
+        "lever:acme:2", "lever", "Acme", "Security Engineer",
+        "Bangalore", "https://jobs.example/detailed", "Detailed description",
+    )
+
+    sparse_returned = Event()
+
+    def fake_fetch_board(ats, slug, company=None, session=None, warnings=None):
+        if ats == "greenhouse":
+            sparse_returned.set()
+            return [sparse]
+        assert sparse_returned.wait(timeout=2)
+        return [detailed]
+
+    monkeypatch.setattr(fetch, "fetch_board", fake_fetch_board)
+
+    def collect_in_completion_order(futures):
+        futures = list(futures)
+        for future in futures:
+            future.result(timeout=2)
+            yield future
+
+    monkeypatch.setattr(
+        fetch.concurrent.futures, "as_completed", collect_in_completion_order,
+    )
+    jobs = fetch_all([
+        {"name": "Acme", "ats": "greenhouse", "slug": "acme"},
+        {"name": "Acme", "ats": "lever", "slug": "acme"},
+    ], max_workers=2)
+
+    assert dedupe_jobs(jobs, {}) == [detailed]
+
+
+def test_fetch_all_equal_quality_duplicates_use_stable_id_tiebreaker(monkeypatch):
+    from jobhunt.prefilter import dedupe_jobs
+    from threading import Event
+
+    higher_id_job = Job(
+        "greenhouse:acme:99", "greenhouse", "Acme", "Security Engineer",
+        "Bangalore", "https://jobs.example/higher", "Same description",
+    )
+    lower_id_job = Job(
+        "lever:acme:1", "lever", "Acme", "Security Engineer",
+        "Bangalore", "https://jobs.example/lower", "Same description",
+    )
+    higher_returned = Event()
+
+    def fake_fetch_board(ats, slug, company=None, session=None, warnings=None):
+        if ats == "greenhouse":
+            higher_returned.set()
+            return [higher_id_job]
+        assert higher_returned.wait(timeout=2)
+        return [lower_id_job]
+
+    monkeypatch.setattr(fetch, "fetch_board", fake_fetch_board)
+
+    def collect_higher_id_first(futures):
+        futures = list(futures)
+        for future in (futures[1], futures[0]):
+            future.result(timeout=2)
+            yield future
+
+    monkeypatch.setattr(
+        fetch.concurrent.futures, "as_completed", collect_higher_id_first,
+    )
+    jobs = fetch_all([
+        {"name": "Lower", "ats": "lever", "slug": "lower"},
+        {"name": "Higher", "ats": "greenhouse", "slug": "higher"},
+    ], max_workers=2)
+
+    assert dedupe_jobs(jobs, {}) == [higher_id_job]
+
+
+def test_arbeitnow_pagination_keeps_partial_jobs_and_reports_later_failure():
+    session = Mock()
+    session.get.side_effect = [
+        _mk_response(200, {
+            "data": [{"slug": "first", "title": "Security Intern"}],
+            "links": {"next": "https://www.arbeitnow.com/api/job-board-api?page=2"},
+            "meta": {"last_page": 2},
+        }),
+        _mk_response(503, {}),
+    ]
+    warnings = []
+
+    jobs = fetch_arbeitnow(session, warnings=warnings, max_pages=3)
+
+    assert [job.job_id for job in jobs] == ["arbeitnow:first"]
+    assert [call.args[0] for call in session.get.call_args_list] == [
+        "https://www.arbeitnow.com/api/job-board-api",
+        "https://www.arbeitnow.com/api/job-board-api?page=2",
+    ]
+    assert warnings == ["Arbeitnow page 2 -> HTTP 503"]
+
+
+def test_arbeitnow_http_200_empty_search_is_not_a_failure():
+    session = Mock()
+    session.get.return_value = _mk_response(200, {"data": [], "links": {"next": None}})
+    warnings = []
+
+    assert fetch_arbeitnow(session, warnings=warnings) == []
+    assert warnings == []
+
+
+@pytest.mark.parametrize(("body", "expected_warnings"), [
+    ({"jobs": []}, []),
+    ({"unexpected": []}, ["Remotive -> invalid response envelope"]),
+])
+def test_remotive_validates_response_envelope(body, expected_warnings):
+    session = Mock()
+    session.get.return_value = _mk_response(200, body)
+    warnings = []
+
+    assert fetch_remotive(session, warnings=warnings) == []
+    assert warnings == expected_warnings
+
+
+def test_invalid_feed_envelope_marks_search_incomplete():
+    counts = {"warnings": ["Remotive -> invalid response envelope"]}
+    assert digest.has_http_failure(counts)
+
+
+def test_partial_results_with_transport_warning_mark_digest_incomplete():
+    job = Job(
+        "himalayas:1", "himalayas", "Acme", "Security Engineer",
+        "Remote", "https://jobs.example/1", "Security platform work",
+    )
+
+    subject, body = digest.build(
+        [job], 1, 1, {}, source_counts={
+            "himalayas": 1,
+            "warnings": ["Himalayas page 2 -> ReadTimeout"],
+        },
+    )
+
+    assert subject.startswith("Search incomplete")
+    assert "source failures may have hidden postings" in body
 
 
 def test_fetch_configured_http_warning_triggers_digest_outage_status(monkeypatch):

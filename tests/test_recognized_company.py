@@ -106,7 +106,7 @@ def test_stated_pay_below_threshold_dropped():
 def test_annual_below_3_5_lpa_dropped():
     j_lpa = _mk_job(job_id="test:1", company="Google", salary="3 LPA")
     j_yr = _mk_job(job_id="test:2", company="Google", salary="₹300,000/year")
-    j_short = _mk_job(job_id="test:3", company="Google", salary="₹2.4L")
+    j_short = _mk_job(job_id="test:3", company="Google", salary="₹2.4L per annum")
     j_edge = _mk_job(job_id="test:4", company="Google", salary="3.49 LPA")
 
     cfg = {"min_annual": 350000, "recognized_companies": ["Google"]}
@@ -143,8 +143,11 @@ def test_recognized_company_matching_positives_and_false_positive_guards():
     recognized_list = [
         "Google",
         "Amazon",
+        "Amazon Web Services",
         "Microsoft",
+        "Microsoft Development Center",
         "Razorpay",
+        "Razorpay Software",
         "Zoho Corporation Pvt. Ltd.",
         "TCS",
         "SAP",
@@ -158,6 +161,8 @@ def test_recognized_company_matching_positives_and_false_positive_guards():
     for positive in (
         "Google LLC",
         "Google India Pvt. Ltd.",
+        "Visa Inc.",
+        "Visa India Pvt Ltd",
         "Amazon Web Services (AWS) India Pvt. Ltd.",
         "Microsoft (India) Development Center",
         "Razorpay Software Pvt. Ltd.",
@@ -174,6 +179,8 @@ def test_recognized_company_matching_positives_and_false_positive_guards():
         "PHP",
         "Kubernetes",
         "Advisory",
+        "Visa Sponsorship Services",
+        "Visa Software",
     ):
         assert _is_recognized(false_positive, rec_set) is False, false_positive
 
@@ -185,6 +192,10 @@ def test_foreign_currency_handling_and_gate_preservation():
         "€60k",
         "5000 EUR per month",
         "CA$90,000",
+        "CNY 30,000/month",
+        "TWD 35,000/mo",
+        "THB 35,000/mo",
+        "35,000 THB/mo",
     ):
         assert extract_annual(text, None) is None
         assert extract_stipend(text, None) is None
@@ -197,15 +208,26 @@ def test_foreign_currency_handling_and_gate_preservation():
     assert kept == [j_rec]
     assert j_rec.salary == "$120,000/year"
 
+    j_cny = _mk_job(job_id="t:3", company="RandomStartup123", salary="CNY 30,000/month")
+    j_twd = _mk_job(job_id="t:4", company="RandomStartup123", salary="TWD 35,000/mo")
+    assert prefilter([j_cny, j_twd], cfg) == []
+
 
 @pytest.mark.parametrize("salary,description,expected", [
     ("3.5 LPA", None, 350000.0),
     ("4 - 6 LPA", None, 600000.0),
-    ("₹32L – ₹48L", None, 4800000.0),
-    ("Rs. 4.5L", None, 450000.0),
-    ("INR 6L", None, 600000.0),
+    ("₹32L – ₹48L per annum", None, 4800000.0),
+    ("Rs. 4.5L", None, None),
+    ("INR 6L", None, None),
     (None, "CTC: 5 Lakhs per annum", 500000.0),
-    (None, "Compensation: 4.5 Lacs", 450000.0),
+    (None, "Compensation: 4.5 Lacs", None),
+    (None, "CTC: 5 Lakhs", 500000.0),
+    ("₹5 lakhs per annum", None, 500000.0),
+    ("8 lakhs", None, None),
+    (None, "8 lacs", None),
+    (None, "Salary: 8 lakhs", None),
+    ("₹8 lakh", None, None),
+    (None, "8 lakh per annum", 800000.0),
     ("INR 480000 per annum", None, 480000.0),
     ("₹ 3,60,000 p.a.", None, 360000.0),
     ("₹400,000 - ₹600,000/yr", None, 600000.0),
@@ -232,7 +254,7 @@ def test_min_stipend_boundary_and_description_salary_population():
     cfg = {"min_stipend": 25000, "min_annual": 350000, "recognized_companies": ["Google"]}
 
     kept = prefilter([j_at_floor, j_above, j_desc], cfg)
-    assert kept == [j_above, j_desc]
+    assert kept == [j_at_floor, j_above, j_desc]
     assert j_desc.salary == "₹35,000/mo"
 
 
@@ -285,7 +307,8 @@ def test_digest_card_salary_pills_quick_scan_and_source_stats():
         source_counts=source_counts,
     )
 
-    assert "3 jobs worth your time" in subject
+    assert subject.startswith("Search incomplete")
+    assert "Search incomplete:" in html_doc
     # Salary lines (TEXT for stated, MUTED for Unstated).
     assert f'color:{digest.TEXT};font-size:13px;font-weight:600;margin-top:6px;">💰 ₹35,000/mo</div>' in html_doc
     assert f'color:{digest.MUTED};font-size:13px;font-weight:600;margin-top:6px;">💰 Unstated (Recognized Co.)</div>' in html_doc
@@ -299,9 +322,9 @@ def test_digest_card_salary_pills_quick_scan_and_source_stats():
     assert "Quick scan" in html_doc
     assert "<ol " in html_doc
     assert "<li " in html_doc
-    assert "Security Intern &amp; Part-Time Researcher @ CloudSEK — 8.5 — ₹35,000/mo" in html_doc
-    assert "Entry-Level Apprentice Trainee @ Google &lt;India&gt; — 9.0 — Unstated (Recognized Co.)" in html_doc
-    assert "Backend Engineer @ Acme — — — Unstated" in html_doc
+    assert '<a href="https://example.invalid/job/1">Security Intern &amp; Part-Time Researcher</a> @ CloudSEK — 8.5 — ₹35,000/mo' in html_doc
+    assert '<a href="https://example.invalid/job/1">Entry-Level Apprentice Trainee</a> @ Google &lt;India&gt; — 9.0 — Unstated (Recognized Co.)' in html_doc
+    assert '<a href="https://example.invalid/job/1">Backend Engineer</a> @ Acme — — — Unstated' in html_doc
 
     # Header source stats & warning.
     assert "Sources: ATS boards (120) · Remotive (15) · Adzuna (0)" in html_doc
@@ -323,6 +346,20 @@ def test_digest_zero_match_source_counts_and_backward_compatibility():
     _, doc_legacy = digest.build([_mk_job(salary="₹30,000/mo", score=8.0)], 10, 2, {}, source_counts=None)
     assert "Sources:" not in doc_legacy
     assert "⚠️" not in doc_legacy
+
+
+def test_digest_emits_only_http_or_https_application_links():
+    valid_url = "https://apply.example/jobs/1"
+    jobs = [
+        _mk_job(job_id="valid:1", url=valid_url, score=8.0),
+        _mk_job(job_id="invalid:1", url="javascript:alert(1)", score=8.0),
+    ]
+
+    _, doc = digest.build(jobs, scanned=2, candidates=2, stats={})
+
+    assert doc.count(f'href="{valid_url}"') == 2  # quick scan and job card
+    assert "href=\"javascript:" not in doc
+    assert doc.count("No valid application link") == 1
 
 
 # -------------------------------------------- CLI fetch_configured wiring ---
@@ -347,9 +384,10 @@ def test_cli_fetch_configured_merges_recognized_companies_and_passes_source_coun
             "locations": ["bangalore", "bengaluru"],
             "min_stipend": 25000,
             "min_annual": 350000,
+            "max_age_days": 7,
         },
+        "internship_filters": {"max_age_days": 30, "recognized_companies": ["Google"]},
         "sources": {"use_companies_file": True, "feeds": {"remotive": True}},
-        "recognized_companies": ["Google"],
     }), encoding="utf-8")
 
     # Unstated-pay job from CloudSEK (in companies.yaml) and Google (in recognized_companies) survive;
@@ -365,10 +403,14 @@ def test_cli_fetch_configured_merges_recognized_companies_and_passes_source_coun
     monkeypatch.setattr(cli, "fetch_configured", mock_fetch_cfg)
     monkeypatch.setattr(cli.mailer, "send", mock_send)
 
-    rc = cli.main(["run", "--scorer", "keyword", "--no-draft", "--send"])
+    rc = cli.main(["run", "--internship", "--scorer", "keyword", "--no-draft", "--send"])
     assert rc == 0
     mock_fetch_cfg.assert_called_once()
     assert mock_fetch_cfg.call_args.args[1] == [{"name": "CloudSEK", "ats": "greenhouse", "slug": "cloudsek"}]
+    effective_filters = mock_fetch_cfg.call_args.args[0]["filters"]
+    assert effective_filters["max_age_days"] == 30
+    assert effective_filters["internship_only"] is True
+    assert "Google" in effective_filters["recognized_companies"]
 
     stdout = capsys.readouterr().out
     assert "! Adzuna key missing, skipped" in stdout
@@ -384,7 +426,7 @@ def test_cli_fetch_configured_merges_recognized_companies_and_passes_source_coun
     assert "Sources: ATS boards (1) · Remotive (2)" in mock_send.call_args.args[1]
 
 
-def test_cli_zero_scanned_continues_to_empty_digest_and_exits_zero(tmp_path, monkeypatch):
+def test_cli_zero_scanned_all_sources_down_exits_incomplete(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
     (tmp_path / "config.yaml").write_text(yaml.safe_dump({
@@ -404,10 +446,11 @@ def test_cli_zero_scanned_continues_to_empty_digest_and_exits_zero(tmp_path, mon
     monkeypatch.setattr(cli.mailer, "send", mock_send)
 
     rc = cli.main(["run", "--send"])
-    assert rc == 0
+    assert rc == 1
     mock_send.assert_called_once()
     subj, body = mock_send.call_args.args
-    assert subj.startswith("No new matches today")
-    assert "Scanned 0 postings" in body
+    assert subj.startswith("Search incomplete")
+    assert "Search incomplete:" in body
+    assert "Scanned 0 postings" not in body
     assert "Sources: ATS boards (0) · Remotive (0)" in body
     assert "⚠️ All sources down" in body

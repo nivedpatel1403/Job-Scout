@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import pytest
 from jobhunt.fetch import Job
-from jobhunt.prefilter import extract_stipend, prefilter
+from jobhunt.prefilter import extract_annual, extract_stipend, prefilter
 
 
-def _mk_job(title: str, location: str, description: str, salary: str | None = None) -> Job:
+def _mk_job(
+    title: str, location: str, description: str, salary: str | None = None,
+    company: str = "Acme Corp",
+) -> Job:
     return Job(
         job_id="test:acme:1",
         ats="greenhouse",
-        company="Acme Corp",
+        company=company,
         title=title,
         location=location,
         url="https://example.com/job/1",
@@ -37,6 +40,15 @@ def _mk_job(title: str, location: str, description: str, salary: str | None = No
     ("Stipend: 20k", 20000.0),
     ("Stipend: ₹35,000", 35000.0),
     ("Stipend: 30000", 30000.0),
+    ("Stipend: ₹15,000 per fortnight", 32500.0),
+    ("Stipend: 800 per fortnight", 800 * 26 / 12),
+    ("Salary: 500 - 800 per fortnight", 800 * 26 / 12),
+    ("Stipend: ₹10,000 - ₹12,000 per week", 12000 * 52 / 12),
+    ("₹1,000 - ₹2,000/week", 2000 * 52 / 12),
+    ("Training duration: 1 fortnight. Stipend: 800 per fortnight", 800 * 26 / 12),
+    ("Training duration: 1 - 2 fortnights. Stipend: 500 - 800 per fortnight", 800 * 26 / 12),
+    ("PPO 8 LPA but current stipend is ₹30,000/month", 30000.0),
+    ("Training duration: 1 fortnight. Stipend: ₹30,000/month", 30000.0),
     ("Duration: 3 - 6 months. We offer a competitive stipend.", None),
     ("Stipend is competitive. Duration: 26 - 30 days.", None),
     ("Stipend: Best in class. Top 30 students will be selected.", None),
@@ -59,6 +71,40 @@ def test_salary_field_takes_precedence_over_duration_in_description():
     salary = "Stipend: ₹35,000 / month"
     desc = "Duration: 3 - 6 months. Requirements: 1 - 2 years experience."
     assert extract_stipend(salary, desc) == 35000.0
+
+
+def test_future_salary_components_stay_masked_before_current_stipend():
+    description = (
+        "PPO: 8 LPA; salary after conversion: 12 LPA; "
+        "current stipend: ₹30,000/month"
+    )
+
+    assert extract_stipend(None, description) == 30000.0
+    assert extract_annual(None, description) is None
+
+
+def test_future_pay_mask_stops_at_hyphenated_stipend_label():
+    description = (
+        "PPO: 8 LPA; salary after conversion: 12 LPA; "
+        "Stipend - ₹30,000/month"
+    )
+
+    assert extract_stipend(None, description) == 30000.0
+    assert extract_annual(None, description) is None
+
+
+def test_future_pay_mask_stops_at_sentence_boundary_before_current_salary():
+    description = "PPO 8 LPA. Salary: ₹30,000/month."
+
+    assert extract_stipend(None, description) == 30000.0
+    assert extract_annual(None, description) is None
+
+
+def test_future_salary_after_conversion_is_masked_after_current_stipend():
+    description = "Current stipend: ₹30,000/month. Salary after conversion: 12 LPA."
+
+    assert extract_stipend(None, description) == 30000.0
+    assert extract_annual(None, description) is None
 
 
 # --------------------------------------------------------- prefilter stipend ---
@@ -85,6 +131,24 @@ def test_above_25k_stipend_is_kept():
     j2 = _mk_job("Cybersecurity Intern", "Bangalore", "Stipend: 40k per month")
     kept = prefilter([j1, j2], cfg)
     assert len(kept) == 2
+
+
+def test_weekly_pay_is_compared_at_monthly_equivalent_but_monthly_pay_is_unchanged():
+    cfg = {
+        "include_titles": [r".*intern.*"],
+        "locations": ["bangalore"],
+        "min_stipend": 25000,
+    }
+    weekly = _mk_job(
+        "Software Engineer Intern", "Bangalore", "Training stipend",
+        salary="₹7,000 - ₹8,000 per week",
+    )
+    monthly_below_floor = _mk_job(
+        "Cybersecurity Intern", "Bangalore", "Internship stipend",
+        salary="₹20,000/month",
+    )
+
+    assert prefilter([weekly, monthly_below_floor], cfg) == [weekly]
 
 
 def test_stipend_range_above_25k_is_kept():
@@ -126,6 +190,17 @@ def test_require_min_stipend_drops_unstated_compensation():
     assert kept == [j_stated]
 
 
+def test_required_stipend_rejects_zero_annual_but_keeps_positive_annual():
+    cfg = {
+        "include_titles": [r"."],
+        "require_min_stipend": True,
+    }
+    zero_annual = _mk_job("Software Engineer Intern", "Bangalore", "desc", salary="0 LPA")
+    positive_annual = _mk_job("Software Engineer Intern", "Bangalore", "desc", salary="4 LPA")
+
+    assert prefilter([zero_annual, positive_annual], cfg) == [positive_annual]
+
+
 def test_optional_min_stipend_keeps_unstated_compensation():
     cfg = {
         "include_titles": [r".*intern.*"],
@@ -147,12 +222,14 @@ def test_internship_only_filters_out_fulltime_roles():
     }
     fulltime = _mk_job("Software Engineer", "Bangalore", "Full-time role")
     intern = _mk_job("Software Engineer Intern", "Bangalore", "Internship role")
+    intern_fulltime = _mk_job("Software Engineer Intern", "Bangalore", "Internship role")
+    intern_fulltime.employment_type = "Full-time"
     trainee = _mk_job("Network Security Trainee", "Bangalore", "Trainee role")
     apprentice = _mk_job("Cybersecurity Apprentice", "Bangalore", "Apprentice role")
 
-    kept = prefilter([fulltime, intern, trainee, apprentice], cfg)
+    kept = prefilter([fulltime, intern, intern_fulltime, trainee, apprentice], cfg)
     assert fulltime not in kept
-    assert len(kept) == 3
+    assert len(kept) == 4
 
 
 # ---------------------------------------- domain and location configurations ---
@@ -161,6 +238,8 @@ def test_internship_only_filters_out_fulltime_roles():
     "Network Engineer Intern",
     "Network Security Intern",
     "Networking Intern",
+    "Networking Internship",
+    "Internship Networking",
     "Cybersecurity Intern",
     "Security Engineer Intern",
     "Software Engineer Intern",
@@ -174,6 +253,41 @@ def test_networking_cybersecurity_and_swe_internships_match_config(title):
     inc = cfg["filters"]["include_titles"]
     import re
     assert any(re.search(p, title, re.IGNORECASE) for p in inc), f"Title did not match: {title}"
+
+
+def test_configured_title_rules_accept_web_internship():
+    import yaml
+    from pathlib import Path
+
+    config = yaml.safe_load(
+        (Path(__file__).resolve().parent.parent / "config.yaml").read_text(encoding="utf-8")
+    )
+    job = _mk_job("Web Internship", "Bangalore", "Build web applications.")
+
+    assert prefilter([job], config["filters"]) == [job]
+
+
+def test_part_time_titles_still_require_a_configured_technical_domain():
+    import yaml
+    from pathlib import Path
+
+    config = yaml.safe_load(
+        (Path(__file__).resolve().parent.parent / "config.yaml").read_text(encoding="utf-8")
+    )
+    filters = {
+        **config["filters"],
+        "recognized_companies": config["recognized_companies"],
+    }
+    jobs = [
+        _mk_job("Part-time Financial Analyst", "Bangalore", "desc", company="Google"),
+        _mk_job("Part-time Security Analyst", "Bangalore", "desc", company="Google"),
+        _mk_job("Part-time Software Engineer", "Bangalore", "desc", company="Google"),
+    ]
+
+    assert [job.title for job in prefilter(jobs, filters)] == [
+        "Part-time Security Analyst",
+        "Part-time Software Engineer",
+    ]
 
 
 def test_bangalore_karnataka_location_requirement():
@@ -264,7 +378,7 @@ def test_remote_and_bangalore_locations_with_allow_remote():
 def test_concurrent_fetch_all_with_mock(monkeypatch):
     from jobhunt.fetch import fetch_all
 
-    def mock_fetch(ats, slug, company=None, session=None):
+    def mock_fetch(ats, slug, company=None, session=None, warnings=None):
         return [_mk_job(f"Role at {company}", "Bangalore", "desc")]
 
     from jobhunt import fetch

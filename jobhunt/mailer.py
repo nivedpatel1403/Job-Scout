@@ -30,15 +30,27 @@ def send(subject: str, html_body: str) -> None:
 
     attempts = 2
     for attempt in range(attempts):
+        connection = None
         try:
-            with smtplib.SMTP(host, port, timeout=30) as s:
-                s.starttls()
-                s.login(user, password)
-                s.send_message(msg)
-            print(f"  mailed -> {to_addr}")
-            return
+            connection = smtplib.SMTP(host, port, timeout=30)
+            connection.starttls()
+            connection.login(user, password)
         except smtplib.SMTPServerDisconnected:
+            if connection is not None:
+                connection.close()
             if attempt == attempts - 1:
                 raise
             import time
             time.sleep(2)
+        except Exception:
+            if connection is not None:
+                connection.close()
+            raise
+        else:
+            break
+
+    try:
+        connection.send_message(msg)
+    finally:
+        connection.close()
+    print(f"  mailed -> {to_addr}")

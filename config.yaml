@@ -12,8 +12,8 @@ filters:
   # Includes jobs, apprenticeships, internships, and part-time opportunities.
   include_titles:
     # Networking and network security roles/internships.
-    - '\b(network(?:ing)?|network security)\b.*\b(engineer|analyst|developer|researcher|research|intern|trainee|apprentice|associate)\b'
-    - '\b(engineer|analyst|developer|researcher|research|intern|trainee|apprentice|associate)\b.*\b(network(?:ing)?|network security)\b'
+    - '\b(network(?:ing)?|network security)\b.*\b(engineer|analyst|developer|researcher|research|intern(?:ship)?|trainee|apprentice|associate)\b'
+    - '\b(engineer|analyst|developer|researcher|research|intern(?:ship)?|trainee|apprentice|associate)\b.*\b(network(?:ing)?|network security)\b'
     # Security engineering, SOC, threat detection and malware research.
     - '\b(cyber[\s-]?security|infosec|appsec|soc|malware|threat|detection|incident response|vulnerability|penetration test(?:er|ing)?|pentest(?:er|ing)?)\b'
     - '\bsecurity\b.*\b(engineer|analyst|researcher|research|intern|trainee|apprentice|associate)\b'
@@ -26,8 +26,8 @@ filters:
     # Python/FastAPI, full-stack, backend and software engineering opportunities.
     - '\bpython\b.*\b(engineer|developer|intern|trainee|apprentice)\b'
     - '\b(engineer|developer|intern|trainee|apprentice)\b.*\bpython\b'
-    - '\b(software|backend|back-end|full[\s-]?stack|web)\b.*\b(engineer|developer|intern|trainee|apprentice|associate)\b'
-    - '\b(engineer|developer|intern|trainee|apprentice|associate)\b.*\b(software|backend|back-end|full[\s-]?stack|web)\b'
+    - '\b(software|backend|back-end|full[\s-]?stack|web)\b.*\b(engineer|developer|intern(?:ship)?|trainee|apprentice|associate)\b'
+    - '\b(engineer|developer|intern(?:ship)?|trainee|apprentice|associate)\b.*\b(software|backend|back-end|full[\s-]?stack|web)\b'
     - '\bsde\b'
     # Part-time roles must still name a target technical domain.
     - '\bpart[- ]?time\b.*\b(cyber[\s-]?security|infosec|appsec|soc|malware|threat|detection|incident response|vulnerability|penetration test(?:er|ing)?|pentest(?:er|ing)?|network(?:ing)?|software|backend|back-end|full[\s-]?stack|web|python|sde|ai|ml|machine learning|deep learning|artificial intelligence)\b'
@@ -45,7 +45,8 @@ filters:
     # Internships, traineeships, apprenticeships, part-time and early-career roles
     # are intentionally allowed.
 
-  # Substrings matched against "<location> <title>", case-insensitive.
+  # Substrings matched against the posting location; remote hints may also
+  # be matched against the title. Country and city names never use title text.
   # Bangalore, Karnataka, India and remote opportunities.
   locations:
     - bangalore

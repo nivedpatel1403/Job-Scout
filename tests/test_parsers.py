@@ -17,7 +17,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jobhunt import mock
-from jobhunt.fetch import parse_ashby, parse_greenhouse, parse_lever, strip_html
+from jobhunt.fetch import Job, parse_ashby, parse_greenhouse, parse_lever, strip_html
 from jobhunt.mock import fetch_all_mock
 from jobhunt.prefilter import prefilter
 
@@ -45,6 +45,16 @@ def test_strip_html_handles_none_and_empty():
     assert strip_html("") == ""
 
 
+def test_job_positional_score_slot_is_unchanged():
+    job = Job(
+        "test:1", "test", "Acme", "Security Intern", "Remote",
+        "https://example.invalid/1", "Security work", None, None, 7.5,
+    )
+
+    assert job.score == 7.5
+    assert job.employment_type is None
+
+
 # ---------------------------------------------------------------- parsers ---
 
 def test_greenhouse_maps_every_field():
@@ -69,13 +79,74 @@ def test_lever_concatenates_description_lists_and_additional():
     assert "No take-home" in j.description              # additionalPlain
 
 
+def test_lever_commitment_is_employment_type_and_salary_uses_its_own_field():
+    jobs = parse_lever("acme", "Acme", [{
+        "id": "role-1",
+        "text": "Software Engineer Intern",
+        "categories": {"commitment": "Full-time", "location": "Remote"},
+        "salary": "$120,000/year",
+    }, {
+        "id": "role-2",
+        "text": "Security Intern",
+        "categories": {},
+        "salary": "₹30,000/month",
+    }])
+
+    assert jobs[0].employment_type == "Full-time"
+    assert jobs[0].salary == "$120,000/year"
+    assert jobs[1].employment_type is None
+    assert jobs[1].title == "Security Intern"
+    assert jobs[1].salary == "₹30,000/month"
+
+
+def test_lever_formats_salary_range_and_uses_description_fallbacks():
+    jobs = parse_lever("acme", "Acme", [{
+        "id": "range",
+        "text": "Software Engineer Intern",
+        "categories": {"commitment": "Full-time"},
+        "salaryRange": {
+            "min": 80000,
+            "max": 120000,
+            "currency": "USD",
+            "interval": "YEAR",
+        },
+        "salaryDescriptionPlain": "Plain salary fallback",
+        "salaryDescription": "<p>HTML fallback</p>",
+    }, {
+        "id": "plain",
+        "text": "Security Intern",
+        "salaryDescriptionPlain": "Plain salary fallback",
+        "salaryDescription": "<p>HTML fallback</p>",
+    }, {
+        "id": "html",
+        "text": "Security Analyst",
+        "salaryDescription": "<p>HTML fallback</p>",
+    }])
+
+    assert jobs[0].salary == "$80,000 - $120,000/yr"
+    assert jobs[0].employment_type == "Full-time"
+    assert jobs[1].salary == "Plain salary fallback"
+    assert jobs[2].salary == "HTML fallback"
+
+
 def test_lever_createdAt_is_epoch_milliseconds():
     """1.7e12 is milliseconds. Reading it as seconds dates the post to 1970
     and the freshness filter eats the whole board without a word."""
     two_days_ago = (datetime.now(timezone.utc) - timedelta(days=2)).date()
     jobs = parse_lever("quantstack", "QuantStack", mock.LEVER["quantstack"])
     j = next(j for j in jobs if j.title == "Backend Engineer (Go)")
-    assert j.posted_at == two_days_ago.isoformat()
+    assert j.posted_at.startswith(two_days_ago.isoformat() + "T")
+
+
+def test_lever_createdAt_preserves_time_for_freshness_filter():
+    posted_at = datetime.now(timezone.utc) - timedelta(days=29, hours=12)
+    jobs = parse_lever("acme", "Acme", [{
+        "id": "recent",
+        "text": "Security Intern",
+        "createdAt": int(posted_at.timestamp() * 1000),
+    }])
+    assert jobs[0].posted_at == posted_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert prefilter(jobs, {"max_age_days": 30}) == jobs
 
 
 def test_ashby_skips_unlisted_drafts():
@@ -90,6 +161,21 @@ def test_ashby_reads_compensation_and_html_fallback():
     assert networking.salary == "₹32L – ₹48L"
     ds = next(j for j in jobs if j.title == "Data Scientist, Growth")
     assert "Causal inference" in ds.description   # descriptionHtml fallback
+
+
+def test_ashby_uses_job_url_when_public_posting_has_no_id():
+    jobs = parse_ashby("acme", "Acme", {"jobs": [{
+        "title": "Security Engineer",
+        "jobUrl": "https://jobs.ashbyhq.com/acme/security-engineer",
+    }, {
+        "title": "Security Analyst",
+        "jobUrl": "https://jobs.ashbyhq.com/acme/security-analyst",
+    }]})
+
+    assert [job.job_id for job in jobs] == [
+        "ashby:acme:https://jobs.ashbyhq.com/acme/security-engineer",
+        "ashby:acme:https://jobs.ashbyhq.com/acme/security-analyst",
+    ]
 
 
 def test_job_ids_are_globally_unique_and_namespaced():

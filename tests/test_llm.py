@@ -306,6 +306,20 @@ def test_explicit_model_wins_over_the_default(clean_env):
     assert model == "claude-haiku-4-5-20251001"
 
 
+def test_gemini_defaults_are_stable_and_moving_alias_requires_explicit_override(clean_env):
+    clean_env.setenv("LLM_PROVIDER", "gemini")
+    clean_env.setenv("GEMINI_API_KEY", "fake-test-key")
+
+    _, screen_model = providers.resolve("screen")
+    _, draft_model = providers.resolve("draft")
+    assert screen_model == "gemini-3.5-flash-lite"
+    assert draft_model == "gemini-3.6-flash"
+
+    clean_env.setenv("SCREEN_MODEL", "gemini-flash-lite-latest")
+    _, opted_in_model = providers.resolve("screen")
+    assert opted_in_model == "gemini-flash-lite-latest"
+
+
 def test_missing_key_fails_at_resolve_not_on_the_first_batch(clean_env):
     """A key error must surface before we start spending, otherwise every
     batch fails identically and the run ends with a plausible-looking empty

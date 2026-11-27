@@ -34,7 +34,6 @@ companies:
   - {ats: greenhouse, slug: fastly,                         name: Fastly}
   - {ats: greenhouse, slug: smartsheet,                     name: Smartsheet}
   - {ats: greenhouse, slug: druva,                          name: Druva}
-  - {ats: greenhouse, slug: thoughtworks,                   name: Thoughtworks}
   - {ats: greenhouse, slug: hackerrank,                     name: HackerRank}
   - {ats: greenhouse, slug: enterpret,                      name: Enterpret}
   - {ats: greenhouse, slug: stripe,                         name: Stripe}
@@ -88,7 +87,7 @@ companies:
   - {ats: lever,      slug: fampay,                         name: Fam}
   - {ats: lever,      slug: meesho,                         name: Meesho}
   - {ats: lever,      slug: cred,                           name: CRED}
-  - {ats: lever,      slug: voleon,                         name: Voleon}
+  - {ats: ashby,      slug: voleon,                         name: Voleon}
 
   # --- Frontier AI, LLMs & Modern Developer Tools ---
   - {ats: greenhouse, slug: anthropic,                      name: Anthropic}

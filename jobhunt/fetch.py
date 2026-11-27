@@ -45,12 +45,14 @@ class Job:
     description: str
     posted_at: str | None = None
     salary: str | None = None
-    employment_type: str | None = None
     # filled in later by the pipeline
     score: float | None = None
     reason: str | None = None
     draft: dict[str, Any] = field(default_factory=dict)
     assessment: dict[str, Any] = field(default_factory=dict)
+    employment_type: str | None = None
+    location_restrictions: tuple[str, ...] = ()
+    timezone_restrictions: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -98,9 +100,24 @@ def parse_lever(slug: str, company: str, body: Any) -> list[Job]:
                 chunks.append(strip_html(lst.get("content")))
         chunks.append(j.get("additionalPlain") or strip_html(j.get("additional")))
         ts = j.get("createdAt")
-        posted = None
-        if isinstance(ts, (int, float)):
-            posted = time.strftime("%Y-%m-%d", time.gmtime(ts / 1000))
+        salary_range = j.get("salaryRange")
+        salary = None
+        if isinstance(salary_range, dict):
+            salary = _format_salary(
+                salary_range.get("min"),
+                salary_range.get("max"),
+                salary_range.get("currency"),
+                salary_range.get("interval"),
+            )
+        elif isinstance(salary_range, str):
+            salary = _as_str(salary_range) or None
+        salary = (
+            salary
+            or _as_str(j.get("salaryDescriptionPlain"))
+            or strip_html(j.get("salaryDescription"))
+            or _as_str(j.get("salary"))
+            or None
+        )
         out.append(Job(
             job_id=f"lever:{slug}:{j.get('id')}",
             ats="lever",
@@ -109,8 +126,9 @@ def parse_lever(slug: str, company: str, body: Any) -> list[Job]:
             location=(cats.get("location") or "").strip(),
             url=j.get("hostedUrl") or j.get("applyUrl") or "",
             description="\n\n".join(c for c in chunks if c).strip(),
-            posted_at=posted,
-            salary=cats.get("commitment"),
+            posted_at=_epoch_to_date(ts),
+            salary=salary,
+            employment_type=_as_str(cats.get("commitment")) or None,
         ))
     return out
 
@@ -129,13 +147,19 @@ def parse_ashby(slug: str, company: str, body: Any) -> list[Job]:
         summary = comp.get("compensationTierSummary") or comp.get("summaryComponents")
         if isinstance(summary, str):
             salary = summary
+        job_url = _as_str(j.get("jobUrl")) or _as_str(j.get("applyUrl"))
+        posting_id = j.get("id")
+        if posting_id is None or not str(posting_id).strip():
+            posting_id = job_url
+        if posting_id is None or not str(posting_id).strip():
+            continue
         out.append(Job(
-            job_id=f"ashby:{slug}:{j.get('id')}",
+            job_id=f"ashby:{slug}:{str(posting_id).strip()}",
             ats="ashby",
             company=company,
             title=(j.get("title") or "").strip(),
             location=(j.get("location") or "").strip(),
-            url=j.get("jobUrl") or j.get("applyUrl") or "",
+            url=job_url,
             description=(j.get("descriptionPlain") or strip_html(j.get("descriptionHtml")) or "").strip(),
             posted_at=j.get("publishedAt"),
             salary=salary,
@@ -680,25 +704,6 @@ def parse_himalayas(body: Any) -> list[Job]:
                     if tz:
                         tz_parts.append(tz)
 
-        def is_india_timezone(value: str) -> bool:
-            normalized = value.strip().lower().replace(" ", "")
-            if normalized in {"ist", "asia/kolkata", "utc+5:30", "utc+05:30", "+5:30", "+05:30"}:
-                return True
-            try:
-                return float(normalized.removeprefix("utc")) == 5.5
-            except ValueError:
-                return False
-
-        if tz_parts:
-            india_allowed = any(is_india_timezone(value) for value in tz_parts)
-            has_india_country = any(part.lower() == "india" for part in loc_parts)
-            if has_india_country and not india_allowed:
-                location = _normalize_remote_location(", ".join(tz_parts), is_remote=True)
-            elif not loc_parts and india_allowed:
-                location = "India (Remote)"
-            elif not loc_parts:
-                location = _normalize_remote_location(", ".join(tz_parts), is_remote=True)
-
         url = _as_str(j.get("applicationLink")) or _as_str(j.get("guid")) or _as_str(j.get("url"))
         description = strip_html(j.get("description")) or _as_str(j.get("excerpt"))
         salary = _format_salary(
@@ -719,6 +724,8 @@ def parse_himalayas(body: Any) -> list[Job]:
             posted_at=_normalize_posted_at(j.get("pubDate")),
             salary=salary,
             employment_type=_as_str(j.get("employmentType")) or None,
+            location_restrictions=tuple(loc_parts),
+            timezone_restrictions=tuple(tz_parts),
         ))
     return out
 
@@ -762,6 +769,45 @@ ENDPOINTS = {
 }
 
 
+def enabled_ats(sources: Any) -> set[str]:
+    if not isinstance(sources, dict):
+        return set()
+    allowed: set[str] = set()
+    if bool(sources.get("use_companies_file", True)):
+        allowed.update({"greenhouse", "lever", "ashby"})
+    extra_cfg = sources.get("extra_ats")
+    if isinstance(extra_cfg, dict):
+        allowed.update(
+            ats for ats in ("workable", "smartrecruiters", "recruitee")
+            if extra_cfg.get(ats)
+        )
+    return allowed & set(ENDPOINTS)
+
+
+def _valid_response_envelope(source: str, body: Any) -> bool:
+    if source == "lever" and isinstance(body, list):
+        return True
+    if source == "workable" and isinstance(body, dict):
+        return isinstance(body.get("results"), list) or isinstance(body.get("jobs"), list)
+    field_by_source = {
+        "greenhouse": "jobs",
+        "lever": "data",
+        "ashby": "jobs",
+        "workable": "results",
+        "smartrecruiters": "content",
+        "recruitee": "offers",
+        "remotive": "jobs",
+        "himalayas": "jobs",
+        "arbeitnow": "data",
+    }
+    field_name = field_by_source.get(source.lower())
+    return (
+        isinstance(body, dict)
+        and field_name is not None
+        and isinstance(body.get(field_name), list)
+    )
+
+
 def _fetch_smartrecruiters_board(
     slug: str,
     company: str | None,
@@ -778,6 +824,7 @@ def _fetch_smartrecruiters_board(
     offset = 0
     limit = 100
     details_fetched = 0
+    attempted_detail_ids: set[str] = set()
 
     for page in range(max_pages):
         try:
@@ -797,10 +844,11 @@ def _fetch_smartrecruiters_board(
             _warn(f"smartrecruiters/{slug} -> {type(e).__name__}", warnings)
             break
 
-        page_jobs = parse_smartrecruiters(slug, comp_name, body)
         items = body.get("content") if isinstance(body, dict) else None
         if not isinstance(items, list):
-            items = []
+            _warn(f"smartrecruiters/{slug} -> invalid response envelope", warnings)
+            break
+        page_jobs = parse_smartrecruiters(slug, comp_name, body)
         ref_by_id: dict[str, str] = {}
         for item in items:
             if isinstance(item, dict):
@@ -811,12 +859,17 @@ def _fetch_smartrecruiters_board(
         # List records may only carry a ref; hydrate the ones that would
         # otherwise reach screening with an empty description.
         for job in page_jobs:
-            if job.description or details_fetched >= max_details:
+            if job.description:
                 continue
             jid = job.job_id.rsplit(":", 1)[-1]
+            if jid in attempted_detail_ids:
+                continue
+            if details_fetched >= max_details:
+                continue
             ref = ref_by_id.get(jid)
             if not ref:
                 continue
+            attempted_detail_ids.add(jid)
             try:
                 detail_url = (
                     f"https://api.smartrecruiters.com/v1/companies/"
@@ -881,7 +934,11 @@ def fetch_board(ats: str, slug: str, company: str | None = None,
             if r.status_code != 200:
                 _warn(f"{ats}/{slug} -> HTTP {r.status_code}", warnings)
                 return []
-            return parser(slug, company or slug, r.json())
+            body = r.json()
+            if not _valid_response_envelope(ats, body):
+                _warn(f"{ats}/{slug} -> invalid response envelope", warnings)
+                return []
+            return parser(slug, company or slug, body)
         finally:
             r.close()
     except Exception as e:  # dead slug, rate limit, network blip
@@ -903,7 +960,11 @@ def _fetch_public_feed(
             if r.status_code != 200:
                 _warn(f"{name} -> HTTP {r.status_code}", warnings)
                 return []
-            return parser(r.json())
+            body = r.json()
+            if not _valid_response_envelope(name.lower(), body):
+                _warn(f"{name} -> invalid response envelope", warnings)
+                return []
+            return parser(body)
         finally:
             r.close()
     except Exception as e:
@@ -949,6 +1010,9 @@ def fetch_himalayas(
                     _warn(f"Himalayas -> HTTP {r.status_code}", warnings)
                     break
                 body = r.json()
+                if not _valid_response_envelope("himalayas", body):
+                    _warn("Himalayas -> invalid response envelope", warnings)
+                    break
                 jobs.extend(parse_himalayas(body))
                 cursor = (
                     body.get("nextCursor") or body.get("next_cursor")
@@ -973,14 +1037,51 @@ def fetch_arbeitnow(
     session: requests.Session | None = None,
     *,
     warnings: list[str] | None = None,
+    max_pages: int = 5,
 ) -> list[Job]:
     """Fetch from Arbeitnow public API. No key needed."""
-    return _fetch_public_feed(
-        "Arbeitnow",
-        "https://www.arbeitnow.com/api/job-board-api",
-        parse_arbeitnow,
-        session=session,
-        warnings=warnings,
+    sess = session or requests
+    endpoint = "https://www.arbeitnow.com/api/job-board-api"
+    jobs: list[Job] = []
+    for page in range(1, max_pages + 1):
+        url = endpoint if page == 1 else f"{endpoint}?page={page}"
+        try:
+            r = sess.get(url, headers=UA, timeout=TIMEOUT)
+            try:
+                if r.status_code != 200:
+                    _warn(f"Arbeitnow page {page} -> HTTP {r.status_code}", warnings)
+                    break
+                body = r.json()
+                if not _valid_response_envelope("arbeitnow", body):
+                    _warn(f"Arbeitnow page {page} -> invalid response envelope", warnings)
+                    break
+                jobs.extend(parse_arbeitnow(body))
+                links = body.get("links") if isinstance(body, dict) else None
+                meta = body.get("meta") if isinstance(body, dict) else None
+                next_link = links.get("next") if isinstance(links, dict) else None
+                try:
+                    last_page = int(meta.get("last_page")) if isinstance(meta, dict) else page
+                except (TypeError, ValueError):
+                    last_page = page
+                if not next_link and page >= last_page:
+                    break
+            finally:
+                r.close()
+        except Exception as e:
+            _warn(f"Arbeitnow page {page} -> {type(e).__name__}", warnings)
+            break
+    return jobs
+
+
+def _job_quality_key(job: Job) -> tuple[bool, int, bool, bool, bool, str]:
+    description = job.description.strip() if isinstance(job.description, str) else ""
+    return (
+        not bool(description),
+        -len(description),
+        not bool(job.salary),
+        not bool(job.url),
+        not bool(job.posted_at),
+        job.job_id,
     )
 
 
@@ -992,12 +1093,17 @@ def fetch_all(companies: Iterable[dict], sleep: float = 0.0, max_workers: int = 
             continue
         ats = c.get("ats")
         slug = c.get("slug")
-        if not isinstance(ats, str) or not ats or not slug:
+        if not isinstance(ats, str) or not ats or not isinstance(slug, str) or not slug.strip():
             continue
         if ats not in ENDPOINTS:
             _warn(f"skipping {c.get('name') or slug}: unknown ATS {ats!r}", warnings)
             continue
-        comp_list.append(c)
+        name = c.get("name")
+        comp_list.append({
+            **c,
+            "slug": slug.strip(),
+            "name": name.strip() if isinstance(name, str) and name.strip() else slug.strip(),
+        })
     if not comp_list:
         return []
 
@@ -1014,7 +1120,7 @@ def fetch_all(companies: Iterable[dict], sleep: float = 0.0, max_workers: int = 
                 jobs.extend(got)
                 if sleep > 0:
                     time.sleep(sleep)
-        return jobs
+        return sorted(jobs, key=_job_quality_key)
 
     def _fetch_one(c: dict) -> tuple[dict, list[Job]]:
         try:
@@ -1032,13 +1138,26 @@ def fetch_all(companies: Iterable[dict], sleep: float = 0.0, max_workers: int = 
                 print(f"  {c.get('name') or c['slug']:<28} {len(got):>4} jobs  ({c['ats']})")
             jobs.extend(got)
 
-    return jobs
+    return sorted(jobs, key=_job_quality_key)
 
 
 def fetch_configured(cfg: dict, companies: list[dict]) -> tuple[list[Job], dict[str, Any]]:
     """Fetch from all configured sources. Returns (jobs, source_counts)."""
     cfg_dict = cfg if isinstance(cfg, dict) else {}
-    comp_list = list(companies) if companies else []
+    comp_list = []
+    for company in companies or []:
+        if not isinstance(company, dict):
+            continue
+        slug = company.get("slug")
+        ats = company.get("ats")
+        if not isinstance(slug, str) or not slug.strip() or not isinstance(ats, str):
+            continue
+        name = company.get("name")
+        comp_list.append({
+            **company,
+            "slug": slug.strip(),
+            "name": name.strip() if isinstance(name, str) and name.strip() else slug.strip(),
+        })
     sources = cfg_dict.get("sources") or {}
     if not isinstance(sources, dict):
         sources = {}
@@ -1047,20 +1166,7 @@ def fetch_configured(cfg: dict, companies: list[dict]) -> tuple[list[Job], dict[
     warnings: list[str] = []
     source_counts: dict[str, Any] = {}
 
-    base_ats = {"greenhouse", "lever", "ashby"}
-    extra_ats_names = ("workable", "smartrecruiters", "recruitee")
-    use_base = bool(sources.get("use_companies_file", True))
-    extra_cfg = sources.get("extra_ats") or {}
-    if not isinstance(extra_cfg, dict):
-        extra_cfg = {}
-
-    allowed_ats: set[str] = set()
-    if use_base:
-        allowed_ats |= base_ats
-    for ats_name in extra_ats_names:
-        if extra_cfg.get(ats_name):
-            allowed_ats.add(ats_name)
-    allowed_ats &= set(ENDPOINTS)
+    allowed_ats = enabled_ats(sources)
 
     if allowed_ats:
         filtered_companies = [

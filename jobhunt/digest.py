@@ -6,6 +6,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .fetch import Job
 
@@ -46,6 +47,19 @@ def _format_score(score: float | None) -> str:
     if isinstance(score, (int, float)) and not isinstance(score, bool):
         return f"{float(score):.1f}"
     return "—"
+
+
+def _safe_http_url(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    url = value.strip()
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return ""
+    return url
 
 
 def _badge(score: float | None) -> str:
@@ -96,8 +110,12 @@ def _quick_scan(jobs: list[Job]) -> str:
         company = (str(j.company).strip() if j.company is not None else "") or "—"
         score_str = _format_score(j.score)
         sal_str = (str(j.salary).strip() if j.salary is not None else "") or "Unstated"
-        line = f"{title} @ {company} — {score_str} — {sal_str}"
-        lis.append(f'<li style="margin:0 0 4px 0;color:{TEXT};">{html.escape(line)}</li>')
+        url = _safe_http_url(j.url)
+        title_html = html.escape(title)
+        if url:
+            title_html = f'<a href="{html.escape(url)}">{title_html}</a>'
+        rest_html = html.escape(f" @ {company} — {score_str} — {sal_str}")
+        lis.append(f'<li style="margin:0 0 4px 0;color:{TEXT};">{title_html}{rest_html}</li>')
     return (
         f'<div style="background:{CARD};border:1px solid {LINE};border-radius:12px;'
         f'padding:14px 18px;margin-bottom:14px;">'
@@ -135,7 +153,7 @@ def _card(j: Job) -> str:
     company = str(j.company) if j.company is not None else ""
     location = str(j.location) if j.location is not None else ""
     ats = str(j.ats) if j.ats is not None else ""
-    url = str(j.url) if j.url is not None else ""
+    url = _safe_http_url(j.url)
     job_id = str(j.job_id) if j.job_id is not None else ""
     posted_at = str(j.posted_at).strip() if j.posted_at is not None else ""
     reason = str(j.reason) if j.reason is not None else ""
@@ -172,6 +190,14 @@ def _card(j: Job) -> str:
 
     fit_summary = str(d.get("fit_summary")) if d.get("fit_summary") is not None else ""
 
+    apply_link = (
+        f'<a href="{html.escape(url)}" style="display:inline-block;background:{ACCENT};'
+        f'color:#0f1115;font-weight:700;font-size:14px;text-decoration:none;'
+        f'padding:10px 18px;border-radius:8px;">Open &amp; apply →</a>'
+        if url else
+        f'<span style="color:{MUTED};font-size:13px;">No valid application link</span>'
+    )
+
     return f"""
 <div style="background:{CARD};border:1px solid {LINE};border-radius:12px;padding:18px;margin-bottom:14px;">
   <div style="display:flex;justify-content:space-between;align-items:flex-start;">
@@ -191,9 +217,7 @@ def _card(j: Job) -> str:
   {cover_html}
   {_section("Ask them", _bullets(d.get("questions_to_ask", [])))}
   <div style="margin-top:16px;">
-    <a href="{html.escape(url)}" style="display:inline-block;background:{ACCENT};
-       color:#0f1115;font-weight:700;font-size:14px;text-decoration:none;
-       padding:10px 18px;border-radius:8px;">Open &amp; apply →</a>
+    {apply_link}
     <span style="color:{MUTED};font-size:11px;margin-left:10px;">{html.escape(job_id)}</span>
   </div>
 </div>"""
@@ -203,7 +227,9 @@ def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
           screened: int | None = None, passed_filters: int | None = None,
           source_counts: dict | None = None) -> tuple[str, str]:
     today = datetime.now(timezone.utc).strftime("%d %b %Y")
-    subject = (f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} worth your time — {today}"
+    outage = has_http_failure(source_counts)
+    subject = (f"Search incomplete — {today}" if outage else
+               f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} worth your time — {today}"
                if jobs else f"No new matches today — {today}")
 
     source_summary, warnings = _format_source_stats(source_counts)
@@ -215,15 +241,28 @@ def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
 
     if jobs:
         body = _quick_scan(jobs) + "".join(_card(j) for j in jobs)
+        if outage:
+            body = (
+                f'<div style="background:{CARD};border:1px solid #d29922;border-radius:12px;'
+                f'padding:12px;color:#d29922;margin-bottom:12px;">'
+                "Search incomplete: source failures may have hidden postings.</div>"
+                + body
+            )
     else:
+        empty_message = (
+            "Search incomplete: one or more sources failed. "
+            "The absence of matches may not reflect available postings."
+            if outage else
+            f"Scanned {scanned} postings, no new matches in this run. Review your filters or use a refresh "
+            "to reconsider previously reviewed jobs."
+        )
         empty_source_html = (
             f'<div style="margin-top:12px;padding-top:12px;border-top:1px solid {LINE};'
             f'font-size:13px;">{source_lines_html}</div>'
         ) if source_lines_html else ""
         body = (f'<div style="background:{CARD};border:1px solid {LINE};border-radius:12px;'
-                f'padding:24px;color:{MUTED};font-size:14px;">Scanned {scanned} postings, '
-                f'no new matches in this run. Review your filters or use a refresh '
-                f'to reconsider previously reviewed jobs.{empty_source_html}</div>')
+                f'padding:24px;color:{MUTED};font-size:14px;">{html.escape(empty_message)}'
+                f'{empty_source_html}</div>')
 
     passed = candidates if passed_filters is None else passed_filters
     progress = f"{passed} passed filters · {candidates} available for review"
@@ -250,6 +289,33 @@ font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
   </div>
 </div></body></html>"""
     return subject, html_doc
+
+
+def has_http_failure(source_counts: dict | None) -> bool:
+    if not isinstance(source_counts, dict):
+        return False
+    raw_warnings = source_counts.get("warnings")
+    if isinstance(raw_warnings, str):
+        warnings = [raw_warnings]
+    elif isinstance(raw_warnings, (list, tuple, set, frozenset)):
+        warnings = raw_warnings
+    else:
+        return False
+    return any(
+        isinstance(warning, str) and (
+            re.search(r"\bHTTP\s+\d{3}\b", warning, re.IGNORECASE)
+            or re.search(
+                r"\b(?:quota exceeded|all sources down|invalid response envelope)\b",
+                warning,
+                re.IGNORECASE,
+            )
+            or re.search(
+                r"->\s*[A-Za-z][A-Za-z0-9]*(?:Error|Exception|Timeout|Disconnected)\b",
+                warning,
+            )
+        )
+        for warning in warnings
+    )
 
 
 def write(html_doc: str, path: str | Path = "out/digest.html") -> Path:

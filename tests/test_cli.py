@@ -103,6 +103,298 @@ def test_empty_run_emails_a_nothing_new_digest(pipeline):
     assert "no new matches" in body
 
 
+def test_mock_run_continues_when_optional_companies_file_is_malformed(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "companies_file": "companies.yaml",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+    }), encoding="utf-8")
+    (tmp_path / "companies.yaml").write_text("companies: [\n  - name: [broken\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "fetch_all_mock", lambda: [])
+
+    status = cli.main(["run", "--mock", "--no-draft"])
+
+    assert status == 0
+    assert (tmp_path / "out/digest.html").exists()
+    assert "could not be read" in capsys.readouterr().out
+
+
+def test_mock_run_warns_when_companies_file_is_not_a_mapping(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "companies_file": "companies.yaml",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+    }), encoding="utf-8")
+    (tmp_path / "companies.yaml").write_text("- not-a-mapping\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "fetch_all_mock", lambda: [])
+
+    status = cli.main(["run", "--mock", "--no-draft"])
+
+    assert status == 0
+    assert "must contain a mapping" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("companies_yaml", "warning"), [
+    ("[]\n", "must contain a mapping"),
+    ("companies: null\n", "companies field must be a list"),
+])
+def test_required_companies_file_shape_errors_fail_before_fetch(
+    tmp_path, monkeypatch, capsys, companies_yaml, warning,
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "companies.yaml").write_text(companies_yaml, encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "companies_file": "companies.yaml",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+        "sources": {"use_companies_file": True, "feeds": {"remotive": True}},
+    }), encoding="utf-8")
+    fetch_mock = Mock()
+    monkeypatch.setattr(cli, "fetch_configured", fetch_mock)
+
+    status = cli.main(["run", "--no-draft"])
+
+    assert status == 1
+    fetch_mock.assert_not_called()
+    assert warning in capsys.readouterr().out
+
+
+def test_feed_only_run_continues_when_optional_companies_file_cannot_be_read(
+    tmp_path, monkeypatch, capsys,
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "companies.yaml").write_text("companies: [\n  - name: [broken\n", encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "companies_file": "companies.yaml",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+        "sources": {"use_companies_file": False, "feeds": {"remotive": True}},
+    }), encoding="utf-8")
+    fetch_mock = Mock(return_value=([], {"remotive": 0, "warnings": []}))
+    monkeypatch.setattr(cli, "fetch_configured", fetch_mock)
+
+    status = cli.main(["run", "--no-draft"])
+
+    assert status == 0
+    fetch_mock.assert_called_once()
+    assert fetch_mock.call_args.args[1] == []
+    assert "could not be read" in capsys.readouterr().out
+
+
+def test_http_source_failure_marks_empty_digest_incomplete(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+        "sources": {"use_companies_file": False, "feeds": {"remotive": True}},
+    }), encoding="utf-8")
+    monkeypatch.setattr(cli, "fetch_configured", Mock(return_value=(
+        [], {"remotive": 0, "warnings": ["remotive -> HTTP 503"]},
+    )))
+    mail = Mock()
+    monkeypatch.setattr(cli.mailer, "send", mail)
+
+    status = cli.main(["run", "--send"])
+
+    assert status == 1
+    subject, body = mail.call_args.args
+    assert subject.startswith("Search incomplete")
+    assert "Search incomplete:" in body
+    assert "no new matches in this run" not in body
+
+
+@pytest.mark.parametrize(("status_code", "expected_status", "expected_subject"), [
+    (503, 1, "Search incomplete"),
+    (200, 0, "No new matches"),
+])
+def test_legacy_fetch_all_propagates_http_failures_but_accepts_empty_search(
+    tmp_path, monkeypatch, status_code, expected_status, expected_subject,
+):
+    from jobhunt import fetch
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "companies.yaml").write_text(
+        "companies:\n  - name: Acme\n    ats: greenhouse\n    slug: acme\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "companies_file": "companies.yaml",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+        "filters": {"include_titles": [".*"]},
+    }), encoding="utf-8")
+    response = Mock(status_code=status_code, json=Mock(return_value={"jobs": []}), close=Mock())
+    monkeypatch.setattr(fetch.requests, "get", Mock(return_value=response))
+
+    status = cli.main(["run", "--scorer", "keyword", "--no-draft"])
+
+    assert status == expected_status
+    digest_html = (tmp_path / "out/digest.html").read_text(encoding="utf-8")
+    if expected_status:
+        assert expected_subject in digest_html
+    else:
+        assert "Search incomplete" not in digest_html
+        assert "no new matches in this run" in digest_html
+
+
+def test_configured_run_rejects_empty_ats_companies_after_invalid_rows_are_filtered(
+    tmp_path, monkeypatch, capsys,
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "companies.yaml").write_text("companies: [not-a-company]\n", encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "companies_file": "companies.yaml",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+        "sources": {"use_companies_file": True, "feeds": {"remotive": True}},
+    }), encoding="utf-8")
+    fetch_mock = Mock()
+    monkeypatch.setattr(cli, "fetch_configured", fetch_mock)
+
+    assert cli.main(["run", "--no-draft"]) == 1
+    fetch_mock.assert_not_called()
+    assert "no valid ATS entries" in capsys.readouterr().out
+
+
+def test_configured_run_rejects_boards_outside_enabled_ats_set(
+    tmp_path, monkeypatch, capsys,
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "companies.yaml").write_text(
+        "companies:\n  - name: Acme\n    ats: greenhouse\n    slug: acme\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "companies_file": "companies.yaml",
+        "sources": {
+            "use_companies_file": False,
+            "extra_ats": {"workable": True},
+            "feeds": {"remotive": True},
+        },
+    }), encoding="utf-8")
+    fetch_mock = Mock()
+    monkeypatch.setattr(cli, "fetch_configured", fetch_mock)
+
+    assert cli.main(["run", "--no-draft"]) == 1
+    fetch_mock.assert_not_called()
+    assert "no valid ATS entries" in capsys.readouterr().out
+
+
+def test_cli_rejects_duplicate_sources_before_loading_defaults(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(
+        "profile_file: profile.json\n"
+        "sources:\n"
+        "  use_companies_file: false\n"
+        "sources:\n"
+        "  feeds:\n"
+        "    himalayas: true\n",
+        encoding="utf-8",
+    )
+    fetch_mock = Mock()
+    monkeypatch.setattr(cli, "fetch_configured", fetch_mock)
+
+    assert cli.main(["run", "--no-draft"]) == 1
+    fetch_mock.assert_not_called()
+    output = capsys.readouterr().out
+    assert "configuration error" in output
+    assert "duplicate key 'sources'" in output
+
+
+def test_cli_rejects_non_mapping_config_root(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text("- not-a-mapping\n", encoding="utf-8")
+
+    assert cli.main(["run", "--no-draft"]) == 1
+    assert "must contain a mapping at the root" in capsys.readouterr().out
+
+
+def test_empty_yaml_config_still_loads_as_an_empty_mapping(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("", encoding="utf-8")
+
+    assert cli._cfg(config) == {}
+
+
+def test_feed_timeout_marks_search_incomplete_and_exits_nonzero(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+        "sources": {"use_companies_file": False, "feeds": {"remotive": True}},
+    }), encoding="utf-8")
+    monkeypatch.setattr(cli, "fetch_configured", Mock(return_value=(
+        [], {"remotive": 0, "warnings": ["Remotive -> ReadTimeout"]},
+    )))
+
+    assert cli.main(["run", "--no-draft"]) == 1
+    digest_html = (tmp_path / "out/digest.html").read_text(encoding="utf-8")
+    assert "Search incomplete" in digest_html
+
+
+def test_himalayas_timeout_through_fetch_cli_reports_incomplete_digest(
+    tmp_path, monkeypatch, capsys,
+):
+    import requests
+    from jobhunt import fetch
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+        "sources": {"use_companies_file": False, "feeds": {"himalayas": True}},
+    }), encoding="utf-8")
+    monkeypatch.setattr(
+        fetch.requests.Session,
+        "get",
+        Mock(side_effect=requests.ReadTimeout("Himalayas timed out")),
+    )
+    mail = Mock()
+    monkeypatch.setattr(cli.mailer, "send", mail)
+
+    status = cli.main(["run", "--no-draft", "--send"])
+
+    assert status == 1
+    subject, body = mail.call_args.args
+    assert subject.startswith("Search incomplete")
+    assert "Search incomplete:" in body
+    output = capsys.readouterr().out
+    assert "search incomplete due to source failures" in output
+    assert "nothing new today" not in output
+
+
 def test_failed_empty_digest_email_exits_unsuccessfully(pipeline):
     run, _, mail = pipeline
     status, _ = run(count=1)

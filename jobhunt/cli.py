@@ -13,10 +13,12 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from yaml.constructor import ConstructorError
+from yaml.nodes import MappingNode
 
 from . import digest as digest_mod
 from . import llm, mailer
-from .fetch import fetch_all, fetch_configured
+from .fetch import enabled_ats, fetch_all, fetch_configured
 from .mock import fetch_all_mock
 from .matching import prioritize
 from .prefilter import dedupe_jobs, prefilter
@@ -24,6 +26,49 @@ from .providers import LLMError, resolve
 from .store import Store, StoreError
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class ConfigError(ValueError):
+    """Invalid or ambiguous YAML configuration."""
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    pass
+
+
+def _construct_unique_mapping(
+    loader: _UniqueKeyLoader,
+    node: MappingNode,
+    deep: bool = False,
+) -> dict:
+    loader.flatten_mapping(node)
+    mapping = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            duplicate = key in mapping
+        except TypeError as e:
+            raise ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                "found an unhashable key",
+                key_node.start_mark,
+            ) from e
+        if duplicate:
+            raise ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                f"found duplicate key {key!r}",
+                key_node.start_mark,
+            )
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_unique_mapping,
+)
 
 
 def _load_env(path: str = ".env") -> None:
@@ -38,11 +83,41 @@ def _load_env(path: str = ".env") -> None:
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
-def _cfg(path: str | Path) -> dict:
+def _cfg(path: str | Path) -> Any:
     p = Path(path)
     if not p.exists():
         raise SystemExit(f"config not found: {p}  (run from the project root)")
-    return yaml.safe_load(p.read_text(encoding="utf-8-sig")) or {}
+    try:
+        data = yaml.load(
+            p.read_text(encoding="utf-8-sig"),
+            Loader=_UniqueKeyLoader,
+        )
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{p}: {e}") from e
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{p} must contain a mapping at the root")
+    return data
+
+
+def _load_companies(path: str | Path, *, optional: bool) -> list[dict] | None:
+    try:
+        data = _cfg(path)
+    except (SystemExit, ConfigError, OSError, UnicodeError, yaml.YAMLError) as e:
+        if not optional:
+            raise
+        print(f"  ! {path} could not be read ({e}); continuing without board names")
+        return []
+    failure = "continuing without board names" if optional else "cannot fetch configured ATS sources"
+    if not isinstance(data, dict):
+        print(f"  ! {path} must contain a mapping; {failure}")
+        return [] if optional else None
+    companies = data.get("companies", [])
+    if not isinstance(companies, list):
+        print(f"  ! {path} companies field must be a list; {failure}")
+        return [] if optional else None
+    return [company for company in companies if isinstance(company, dict)]
 
 
 def _deliver(args, subject: str, doc: str) -> bool:
@@ -164,6 +239,10 @@ def cmd_run(args) -> int:
         intern_cfg = cfg.get("internship_filters")
         if isinstance(intern_cfg, dict):
             filters = {**filters, **intern_cfg}
+    if getattr(args, "internship", False):
+        # The flag promises an internship-only search; the overlay above may
+        # explicitly set it to false, so enforce it after the merge.
+        filters["internship_only"] = True
 
     # ---- 1. fetch
     print("\n[1/5] fetching boards")
@@ -173,21 +252,45 @@ def cmd_run(args) -> int:
         jobs = fetch_all_mock()
         source_counts: dict[str, Any] = {"mock": len(jobs)}
         if Path(companies_file).exists():
-            companies = _cfg(companies_file).get("companies") or []
+            companies = _load_companies(companies_file, optional=True)
     else:
         sources_cfg = cfg.get("sources")
+        # The fetch layer reads filters.max_age_days (e.g. for JSearch's
+        # date_posted). Pass the effective filters so --internship overlays
+        # reach the provider, not just the local prefilter.
+        fetch_cfg = {**cfg, "filters": filters}
         if isinstance(sources_cfg, dict) and sources_cfg:
-            if bool(sources_cfg.get("use_companies_file", True)) or Path(companies_file).exists():
-                companies = _cfg(companies_file).get("companies") or []
-            jobs, source_counts = fetch_configured(cfg, companies)
+            allowed_ats = enabled_ats(sources_cfg)
+            ats_enabled = bool(allowed_ats)
+            if ats_enabled or Path(companies_file).exists():
+                loaded_companies = _load_companies(companies_file, optional=not ats_enabled)
+                if loaded_companies is None:
+                    return 1
+                companies = loaded_companies
+                usable_boards = [
+                    company for company in companies
+                    if isinstance(company.get("ats"), str)
+                    and company["ats"] in allowed_ats
+                    and isinstance(company.get("slug"), str)
+                    and company["slug"].strip()
+                ]
+                if ats_enabled and not usable_boards:
+                    print("companies.yaml has no valid ATS entries")
+                    return 1
+            jobs, source_counts = fetch_configured(fetch_cfg, companies)
         else:
-            companies = _cfg(companies_file).get("companies") or []
+            loaded_companies = _load_companies(companies_file, optional=False)
+            if loaded_companies is None:
+                return 1
+            companies = loaded_companies
             if not companies:
                 print("companies.yaml has no entries")
                 return 1
-            jobs = fetch_all(companies)
-            source_counts = {"ats_boards": len(jobs)}
+            warnings: list[str] = []
+            jobs = fetch_all(companies, warnings=warnings)
+            source_counts = {"ats_boards": len(jobs), "warnings": warnings}
 
+    source_failure = digest_mod.has_http_failure(source_counts)
     raw_warnings = source_counts.get("warnings") or [] if isinstance(source_counts, dict) else []
     if isinstance(raw_warnings, str):
         raw_warnings = [raw_warnings]
@@ -200,13 +303,12 @@ def cmd_run(args) -> int:
     if not scanned:
         print("no postings fetched from any source")
 
-    raw_recognized = cfg.get("recognized_companies")
-    if isinstance(raw_recognized, str):
-        rec_entries: list[Any] = [raw_recognized]
-    elif isinstance(raw_recognized, (list, tuple, set, frozenset)):
-        rec_entries = list(raw_recognized)
-    else:
-        rec_entries = []
+    rec_entries: list[Any] = []
+    for raw_recognized in (cfg.get("recognized_companies"), filters.get("recognized_companies")):
+        if isinstance(raw_recognized, str):
+            rec_entries.append(raw_recognized)
+        elif isinstance(raw_recognized, (list, tuple, set, frozenset)):
+            rec_entries.extend(raw_recognized)
     company_names = [
         c["name"] for c in companies
         if isinstance(c, dict) and isinstance(c.get("name"), str)
@@ -236,10 +338,10 @@ def cmd_run(args) -> int:
         }
     else:
         dedupe_seen = store.data
-    jobs = dedupe_jobs(jobs, dedupe_seen)
-    print(f"  dedupe: {scanned} -> {len(jobs)}")
     jobs = prefilter(jobs, filters)
     passed_filters = len(jobs)
+    jobs = dedupe_jobs(jobs, dedupe_seen)
+    print(f"  eligible + deduped: {scanned} -> {len(jobs)}")
     if refresh:
         jobs = [j for j in jobs if not store.data.get(j.job_id, {}).get("applied")
                 and not store.data.get(j.job_id, {}).get("emailed")]
@@ -261,9 +363,10 @@ def cmd_run(args) -> int:
                                        screened=0, passed_filters=passed_filters,
                                        source_counts=source_counts)
         path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
-        print(f"\nnothing new today. preview: {path}")
+        message = "search incomplete due to source failures" if source_failure else "nothing new today"
+        print(f"\n{message}. preview: {path}")
         sent = _deliver(args, subject, doc)
-        return 1 if args.send and not sent else 0
+        return 1 if source_failure or (args.send and not sent) else 0
 
     # ---- 3. screen
     scorer = "keyword" if args.scorer == "keyword" else "llm"
@@ -347,7 +450,7 @@ def cmd_run(args) -> int:
           f"-> {candidates} new -> {len(shortlist)} in digest")
     print(f"subject: {subject}")
     print(f"tracker: {store.stats()}  ({csv_path})")
-    return 1 if args.send and not sent else 0
+    return 1 if source_failure or (args.send and not sent) else 0
 
 
 # ------------------------------------------------------------------- misc --
@@ -402,6 +505,9 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
     try:
         return args.func(args)
+    except ConfigError as e:
+        print(f"configuration error: {e}")
+        return 1
     except StoreError as e:
         print(f"tracker error: {e}")
         return 1

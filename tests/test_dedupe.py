@@ -19,6 +19,7 @@ from jobhunt.prefilter import (
     _normalize_title,
     _normalize_url,
     dedupe_jobs,
+    prefilter,
 )
 from jobhunt.providers import Provider
 from jobhunt.store import Store
@@ -32,6 +33,7 @@ def _mk_job(
     location: str = "Bangalore",
     url: str = "https://example.invalid/jobs/1",
     description: str = "Python",
+    salary: str | None = None,
 ) -> Job:
     return Job(
         job_id=job_id,
@@ -41,6 +43,7 @@ def _mk_job(
         location=location,
         url=url,
         description=description,
+        salary=salary,
     )
 
 
@@ -90,6 +93,26 @@ def test_dedupe_keeps_distinct_substantive_query_params_and_ignores_invalid_urls
     bad2 = _mk_job(job_id="src2:2", company="Beta", title="Role 2", url="/jobs/2")
     bad3 = _mk_job(job_id="src3:3", company="Gamma", title="Role 3", url="not a url")
     assert dedupe_jobs([bad1, bad2, bad3], {}) == [bad1, bad2, bad3]
+
+
+def test_dedupe_retains_routing_fragments_but_drops_page_anchors():
+    route_one = _mk_job(
+        job_id="src1:1", url="https://example.invalid/#/jobs/1",
+        company="Alpha", title="Role 1",
+    )
+    route_two = _mk_job(
+        job_id="src2:2", url="https://example.invalid/#/jobs/2",
+        company="Beta", title="Role 2",
+    )
+    route_one_copy = _mk_job(
+        job_id="src3:3", url="https://example.invalid/#/jobs/1",
+        company="Gamma", title="Role 3",
+    )
+
+    assert _normalize_url(route_one.url) != _normalize_url(route_two.url)
+    assert dedupe_jobs([route_one, route_two, route_one_copy], {}) == [
+        route_one, route_two,
+    ]
 
 
 # ----------------------------------------- Tier 3: normalized company+title ---
@@ -158,6 +181,119 @@ def test_dedupe_different_jobs_kept():
     assert dedupe_jobs(empty_keys, {}) == empty_keys
 
 
+def test_dedupe_keeps_same_title_requisitions_in_different_locations():
+    bengaluru = _mk_job(job_id="gh:acme:blr", company="Acme", title="Backend Engineer",
+                        location="Bengaluru", url="https://acme.invalid/blr")
+    hyderabad = _mk_job(job_id="gh:acme:hyd", company="Acme", title="Backend Engineer",
+                        location="Hyderabad", url="https://acme.invalid/hyd")
+
+    assert dedupe_jobs([bengaluru, hyderabad], {}) == [bengaluru, hyderabad]
+    assert dedupe_jobs([hyderabad], {
+        "gh:acme:blr": {"company": "Acme", "title": "Backend Engineer",
+                        "location": "Bengaluru", "url": bengaluru.url}
+    }) == [hyderabad]
+
+
+def test_location_dedupe_normalizes_aliases_without_discarding_location_sets():
+    bengaluru = _mk_job(
+        job_id="gh:acme:blr", company="Acme", title="Backend Engineer",
+        location="Bengaluru, Karnataka, India", url="https://acme.invalid/blr",
+    )
+    bangalore = _mk_job(
+        job_id="feed:acme:blr", ats="remotive", company="Acme",
+        title="Backend Engineer", location="Bangalore, India, Karnataka",
+        url="https://feed.invalid/blr",
+    )
+    bangalore_pune = _mk_job(
+        job_id="feed:acme:multi", ats="remotive", company="Acme",
+        title="Backend Engineer", location="Bangalore, Pune, India",
+        url="https://feed.invalid/multi",
+    )
+
+    assert dedupe_jobs([bengaluru, bangalore, bangalore_pune], {}) == [
+        bengaluru, bangalore_pune,
+    ]
+
+
+def test_dedupe_keeps_distinct_workable_postings_in_both_orders():
+    first = _mk_job(
+        job_id="workable:acme:SHORT1", ats="workable", company="Acme",
+        title="Software Engineer", location="Bangalore",
+        url="https://apply.workable.com/acme/j/SHORT1/",
+    )
+    second = _mk_job(
+        job_id="workable:acme:SHORT2", ats="workable", company="Acme",
+        title="Software Engineer", location="Bangalore",
+        url="https://apply.workable.com/acme/j/SHORT2/",
+    )
+
+    assert dedupe_jobs([first, second], {}) == [first, second]
+    assert dedupe_jobs([second, first], {}) == [second, first]
+    assert dedupe_jobs([first, copy.deepcopy(first)], {}) == [first]
+
+
+def test_dedupe_uses_persisted_application_url_across_sources(tmp_path):
+    emailed = _mk_job(
+        job_id="greenhouse:acme:1", ats="greenhouse",
+        url="https://apply.acme.example/jobs/1",
+    )
+    jsearch_copy = _mk_job(
+        job_id="jsearch:copy-99", ats="jsearch",
+        company="Different Company", title="Different Role",
+        url="https://apply.acme.example/jobs/1",
+    )
+    store = Store(tmp_path / "seen.json")
+    store.record([emailed], emailed=True)
+
+    assert store.data[emailed.job_id]["url"] == emailed.url
+    assert dedupe_jobs([jsearch_copy], store.data) == []
+
+
+def test_locationless_incoming_job_does_not_suppress_later_location():
+    locationless = _mk_job(
+        job_id="feed:acme:1", company="Acme", title="Security Analyst",
+        location="", url="https://feed.example/1",
+    )
+    located = _mk_job(
+        job_id="workable:acme:2", ats="workable", company="Acme",
+        title="Security Analyst", location="Bangalore", url="https://workable.example/2",
+    )
+
+    assert dedupe_jobs([locationless, located], {}) == [locationless, located]
+    assert dedupe_jobs([located, locationless], {}) == [located, locationless]
+
+
+def test_locationless_seen_row_does_not_suppress_located_requisition():
+    located = _mk_job(
+        job_id="workable:acme:2", ats="workable", company="Acme",
+        title="Security Analyst", location="Bangalore",
+        url="https://workable.example/2",
+    )
+    seen = {
+        "feed:acme:1": {
+            "company": "Acme",
+            "title": "Security Analyst",
+            "url": "https://feed.example/1",
+        }
+    }
+
+    assert dedupe_jobs([located], seen) == [located]
+
+
+def test_filtering_before_deduplication_preserves_eligible_representation():
+    unpaid = _mk_job(job_id="feed:acme:1", company="Acme", title="Intern",
+                     url="https://acme.invalid/apply", salary=None)
+    paid = _mk_job(job_id="ats:acme:2", company="Acme", title="Intern",
+                   url="https://acme.invalid/apply", salary="₹35,000/mo")
+
+    eligible = prefilter([unpaid, paid], {
+        "min_stipend": 25000,
+        "recognized_companies": ["TrustedCo"],
+    })
+    assert eligible == [paid]
+    assert dedupe_jobs(eligible, {}) == [paid]
+
+
 # --------------------------------------------- seen_data & non-mutation ---
 
 def test_dedupe_against_seen_data_and_non_mutation():
@@ -178,11 +314,11 @@ def test_dedupe_against_seen_data_and_non_mutation():
         _mk_job(job_id="jsearch:3", company="Acme Technologies", title="Security Intern", url="https://jsearch.invalid/3"),
         _mk_job(job_id="remotive:4", company="NewCo", title="Security Intern", url="https://remotive.invalid/4"),
     ]
-    jobs_snapshot = list(jobs)
+    jobs_snapshot = copy.deepcopy(jobs)
 
     assert dedupe_jobs(jobs, None) == jobs
     assert dedupe_jobs(jobs, {}) == jobs
-    assert dedupe_jobs(jobs, seen_data) == [jobs[3]]
+    assert dedupe_jobs(jobs, seen_data) == [jobs[2], jobs[3]]
     assert seen_data == seen_snapshot
     assert jobs == jobs_snapshot
 
@@ -245,18 +381,18 @@ def test_cli_normal_run_dedupes_cross_source_duplicates_of_seen_jobs(tmp_path, m
     assert mail.call_args.args[0].startswith("No new matches today")
 
 
-def test_cli_refresh_reconsiders_rejected_but_blocks_applied_and_emailed_across_all_tiers(tmp_path, monkeypatch):
+def test_cli_refresh_reconsiders_rejected_but_blocks_applied_and_emailed_across_all_tiers(tmp_path, monkeypatch, capsys):
     scores = {
         "gh:rejected:1": 3,
         "gh:emailed:2": 9,
-        "gh:applied:3": 9,
+        "gh:applied:3": 3,
         "az:dup_emailed_url:20": 9,
         "js:dup_applied_ct:30": 9,
         "sp:dup_emailed_id:2": 9,
     }
     provider, mail = _setup_cli_env(tmp_path, monkeypatch, scores)
 
-    # Seed Run 1: gh:rejected:1 is rejected; gh:emailed:2 & gh:applied:3 are emailed; mark gh:applied:3 applied.
+    # Seed Run 1: gh:rejected:1 is rejected, gh:emailed:2 is sent, and a separate job is marked applied.
     monkeypatch.setattr(cli, "fetch_all_mock", lambda: [
         _mk_job(job_id="gh:rejected:1", company="RejectCo", title="Security Intern", url="https://reject.example/1"),
         _mk_job(job_id="gh:emailed:2", company="EmailCo", title="SDE Intern", url="https://email.example/jobs/2"),
@@ -267,6 +403,8 @@ def test_cli_refresh_reconsiders_rejected_but_blocks_applied_and_emailed_across_
     assert store.data["gh:rejected:1"]["emailed"] is False
     assert store.data["gh:emailed:2"]["emailed"] is True
     assert store.mark_applied("gh:applied:3") is True
+    assert store.data["gh:applied:3"]["applied"] is True
+    assert store.data["gh:applied:3"]["emailed"] is False
 
     # Run 2 with --refresh:
     # - gh:rejected:1 is reconsidered (score updated to 9)
@@ -275,6 +413,7 @@ def test_cli_refresh_reconsiders_rejected_but_blocks_applied_and_emailed_across_
     # - js:dup_applied_ct:30 (Tier 3 normalized company+title match to gh:applied:3) is blocked
     provider.scores["gh:rejected:1"] = 9
     provider.requested_ids.clear()
+    mail.reset_mock()
     monkeypatch.setattr(cli, "fetch_all_mock", lambda: [
         _mk_job(job_id="gh:rejected:1", company="RejectCo", title="Security Intern", url="https://reject.example/1"),
         _mk_job(job_id="gh:emailed:2", company="EmailCo", title="SDE Intern", url="https://email.example/jobs/2"),
@@ -282,6 +421,7 @@ def test_cli_refresh_reconsiders_rejected_but_blocks_applied_and_emailed_across_
         _mk_job(job_id="js:dup_applied_ct:30", company="ApplyCo Technologies India", title="DevOps Intern", url="https://jsearch.invalid/30"),
     ])
     assert cli.main(["run", "--mock", "--no-draft", "--refresh", "--send"]) == 0
+    mail.assert_called_once()
     assert provider.requested_ids == ["gh:rejected:1"]
     assert Store("seen.json").data["gh:rejected:1"]["score"] == 9
     assert Store("seen.json").data["gh:rejected:1"]["emailed"] is True
