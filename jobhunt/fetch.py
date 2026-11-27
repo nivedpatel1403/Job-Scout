@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass, asdict, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
+from urllib.parse import quote
 
 import requests
 
@@ -44,6 +45,7 @@ class Job:
     description: str
     posted_at: str | None = None
     salary: str | None = None
+    employment_type: str | None = None
     # filled in later by the pipeline
     score: float | None = None
     reason: str | None = None
@@ -75,7 +77,7 @@ def parse_greenhouse(slug: str, company: str, body: Any) -> list[Job]:
             location=loc.strip(),
             url=j.get("absolute_url") or "",
             description=strip_html(j.get("content")),
-            posted_at=j.get("updated_at") or j.get("first_published"),
+            posted_at=j.get("first_published") or j.get("updated_at"),
         ))
     return out
 
@@ -137,6 +139,7 @@ def parse_ashby(slug: str, company: str, body: Any) -> list[Job]:
             description=(j.get("descriptionPlain") or strip_html(j.get("descriptionHtml")) or "").strip(),
             posted_at=j.get("publishedAt"),
             salary=salary,
+            employment_type=_as_str(j.get("employmentType")) or None,
         ))
     return out
 
@@ -201,9 +204,14 @@ def _epoch_to_date(ts: Any) -> str | None:
     if val > 1e11:
         val /= 1000.0
     try:
-        return datetime.fromtimestamp(val, tz=timezone.utc).strftime("%Y-%m-%d")
+        dt = datetime.fromtimestamp(val, tz=timezone.utc)
     except (OSError, OverflowError, ValueError):
         return None
+    # Keep the posting time for the freshness cutoff. Date-only is still
+    # correct (and backward compatible) for exact-midnight timestamps.
+    if dt.hour == dt.minute == dt.second == 0:
+        return dt.strftime("%Y-%m-%d")
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _normalize_posted_at(val: Any) -> str | None:
@@ -238,7 +246,10 @@ def _parse_relative_date(value: Any) -> str | None:
 
     m = _REL_NUM_RE.search(low)
     if m:
-        n = int(m.group(1))
+        try:
+            n = int(m.group(1))
+        except ValueError:
+            return None
         unit = m.group(2)
     else:
         m2 = _REL_ARTICLE_RE.search(low)
@@ -247,17 +258,20 @@ def _parse_relative_date(value: Any) -> str | None:
         n = 1
         unit = m2.group(1)
 
-    if unit == "minute":
-        delta = timedelta(minutes=n)
-    elif unit == "hour":
-        delta = timedelta(hours=n)
-    elif unit == "day":
-        delta = timedelta(days=n)
-    elif unit == "week":
-        delta = timedelta(days=7 * n)
-    else:
-        delta = timedelta(days=30 * n)
-    return (now - delta).strftime("%Y-%m-%d")
+    try:
+        if unit == "minute":
+            delta = timedelta(minutes=n)
+        elif unit == "hour":
+            delta = timedelta(hours=n)
+        elif unit == "day":
+            delta = timedelta(days=n)
+        elif unit == "week":
+            delta = timedelta(days=7 * n)
+        else:
+            delta = timedelta(days=30 * n)
+        return (now - delta).strftime("%Y-%m-%d")
+    except (OverflowError, ValueError):
+        return None
 
 
 def _normalize_remote_location(raw: str, is_remote: bool = False) -> str:
@@ -309,6 +323,8 @@ def _format_salary(
         unit = "/hr"
     elif per in ("WEEK", "WEEKLY", "WK"):
         unit = "/wk"
+    elif per in ("FORTNIGHT", "FORTNIGHTLY", "BIWEEKLY", "2WEEK", "2-WEEK"):
+        unit = "/fortnight"
     else:
         unit = ""
 
@@ -334,21 +350,6 @@ def _safe_pos_int(val: Any, default: int) -> int:
         return parsed if parsed > 0 else default
     except (TypeError, ValueError):
         return default
-
-
-def _api_cfg(cfg: Any, name: str) -> dict[str, Any]:
-    if not isinstance(cfg, dict):
-        return {}
-    if "sources" in cfg:
-        sources = cfg.get("sources") or {}
-        if not isinstance(sources, dict):
-            return {}
-        apis = sources.get("search_apis") or {}
-        if not isinstance(apis, dict):
-            return {}
-        sub = apis.get(name) or {}
-        return sub if isinstance(sub, dict) else {}
-    return cfg
 
 
 def _max_age_cfg(cfg: Any) -> int | None:
@@ -440,6 +441,24 @@ def parse_workable(slug: str, company: str, body: Any) -> list[Job]:
     return out
 
 
+def _smartrecruiters_description(j: dict) -> str:
+    desc_chunks: list[str] = []
+    job_ad = j.get("jobAd")
+    if isinstance(job_ad, dict):
+        sections = job_ad.get("sections")
+        if isinstance(sections, dict):
+            for sec in sections.values():
+                if isinstance(sec, dict):
+                    txt = strip_html(sec.get("text"))
+                    if txt:
+                        desc_chunks.append(txt)
+    if not desc_chunks:
+        fallback_desc = strip_html(j.get("description"))
+        if fallback_desc:
+            desc_chunks.append(fallback_desc)
+    return "\n\n".join(desc_chunks).strip()
+
+
 def parse_smartrecruiters(slug: str, company: str, body: Any) -> list[Job]:
     out: list[Job] = []
     if not isinstance(body, dict):
@@ -479,21 +498,6 @@ def parse_smartrecruiters(slug: str, company: str, body: Any) -> list[Job]:
         default_url = f"https://jobs.smartrecruiters.com/{slug_str}/{jid_str}" if slug_str else ""
         url = _as_str(j.get("applyUrl")) or _as_str(j.get("url")) or default_url
 
-        desc_chunks: list[str] = []
-        job_ad = j.get("jobAd")
-        if isinstance(job_ad, dict):
-            sections = job_ad.get("sections")
-            if isinstance(sections, dict):
-                for sec in sections.values():
-                    if isinstance(sec, dict):
-                        txt = strip_html(sec.get("text"))
-                        if txt:
-                            desc_chunks.append(txt)
-        if not desc_chunks:
-            fallback_desc = strip_html(j.get("description"))
-            if fallback_desc:
-                desc_chunks.append(fallback_desc)
-
         out.append(Job(
             job_id=f"smartrecruiters:{slug_str}:{jid_str}",
             ats="smartrecruiters",
@@ -501,7 +505,7 @@ def parse_smartrecruiters(slug: str, company: str, body: Any) -> list[Job]:
             title=_as_str(j.get("name")) or _as_str(j.get("title")),
             location=location,
             url=url,
-            description="\n\n".join(desc_chunks).strip(),
+            description=_smartrecruiters_description(j),
             posted_at=_normalize_posted_at(j.get("releasedDate")),
             salary=_as_str(j.get("salary")) or None,
         ))
@@ -659,13 +663,49 @@ def parse_himalayas(body: Any) -> list[Job]:
                         loc_parts.append(name)
         location = _normalize_remote_location(", ".join(loc_parts), is_remote=True) if loc_parts else "Remote"
 
+        tz_parts: list[str] = []
+        tz_raw = j.get("timezoneRestrictions")
+        if isinstance(tz_raw, list):
+            for item in tz_raw:
+                if isinstance(item, (int, float)) and not isinstance(item, bool):
+                    tz_parts.append(f"UTC{item:+g}")
+                elif isinstance(item, str) and item.strip():
+                    tz_parts.append(item.strip())
+                elif isinstance(item, dict):
+                    tz = (
+                        _as_str(item.get("timezone"))
+                        or _as_str(item.get("name"))
+                        or _as_str(item.get("code"))
+                    )
+                    if tz:
+                        tz_parts.append(tz)
+
+        def is_india_timezone(value: str) -> bool:
+            normalized = value.strip().lower().replace(" ", "")
+            if normalized in {"ist", "asia/kolkata", "utc+5:30", "utc+05:30", "+5:30", "+05:30"}:
+                return True
+            try:
+                return float(normalized.removeprefix("utc")) == 5.5
+            except ValueError:
+                return False
+
+        if tz_parts:
+            india_allowed = any(is_india_timezone(value) for value in tz_parts)
+            has_india_country = any(part.lower() == "india" for part in loc_parts)
+            if has_india_country and not india_allowed:
+                location = _normalize_remote_location(", ".join(tz_parts), is_remote=True)
+            elif not loc_parts and india_allowed:
+                location = "India (Remote)"
+            elif not loc_parts:
+                location = _normalize_remote_location(", ".join(tz_parts), is_remote=True)
+
         url = _as_str(j.get("applicationLink")) or _as_str(j.get("guid")) or _as_str(j.get("url"))
         description = strip_html(j.get("description")) or _as_str(j.get("excerpt"))
         salary = _format_salary(
             j.get("minSalary"),
             j.get("maxSalary"),
-            j.get("salaryCurrency"),
-            "YEAR",
+            j.get("currency") or j.get("salaryCurrency"),
+            j.get("salaryPeriod") or j.get("salary_period") or "YEAR",
         )
 
         out.append(Job(
@@ -678,6 +718,7 @@ def parse_himalayas(body: Any) -> list[Job]:
             description=description,
             posted_at=_normalize_posted_at(j.get("pubDate")),
             salary=salary,
+            employment_type=_as_str(j.get("employmentType")) or None,
         ))
     return out
 
@@ -711,181 +752,6 @@ def parse_arbeitnow(body: Any) -> list[Job]:
     return out
 
 
-# --------------------------------------------------------------------------
-# Aggregator parsers (Adzuna, JSearch, SerpAPI Google Jobs).
-# --------------------------------------------------------------------------
-
-def parse_adzuna(body: Any, country: str = "in") -> list[Job]:
-    out: list[Job] = []
-    if not isinstance(body, dict):
-        return out
-    items = body.get("results") or []
-    if not isinstance(items, list):
-        return out
-    c_code = _as_str(country).lower() or "in"
-    cur_map = {"in": "INR", "us": "USD", "gb": "GBP", "uk": "GBP"}
-    currency = cur_map.get(c_code, "INR")
-
-    for j in items:
-        if not isinstance(j, dict):
-            continue
-        jid = j.get("id")
-        if jid is None or str(jid).strip() == "":
-            continue
-        jid_str = str(jid).strip()
-
-        comp_obj = j.get("company")
-        company = _as_str(comp_obj.get("display_name")) if isinstance(comp_obj, dict) else _as_str(comp_obj)
-
-        loc_obj = j.get("location")
-        location = ""
-        if isinstance(loc_obj, dict):
-            location = _as_str(loc_obj.get("display_name"))
-            if not location and isinstance(loc_obj.get("area"), list):
-                location = ", ".join(_as_str(a) for a in loc_obj["area"] if _as_str(a))
-        elif isinstance(loc_obj, str):
-            location = loc_obj.strip()
-
-        predicted_raw = j.get("salary_is_predicted")
-        if isinstance(predicted_raw, bool):
-            is_predicted = predicted_raw
-        elif isinstance(predicted_raw, (int, float)):
-            is_predicted = predicted_raw != 0
-        elif isinstance(predicted_raw, str):
-            is_predicted = predicted_raw.strip().lower() in ("1", "true", "yes")
-        else:
-            is_predicted = False
-
-        salary = None if is_predicted else _format_salary(
-            j.get("salary_min"),
-            j.get("salary_max"),
-            currency,
-            "YEAR",
-        )
-
-        out.append(Job(
-            job_id=f"adzuna:{c_code}:{jid_str}",
-            ats="adzuna",
-            company=company,
-            title=strip_html(j.get("title")) or _as_str(j.get("title")),
-            location=location,
-            url=_as_str(j.get("redirect_url")) or _as_str(j.get("url")),
-            description=strip_html(j.get("description")),
-            posted_at=_normalize_posted_at(j.get("created")),
-            salary=salary,
-        ))
-    return out
-
-
-def parse_jsearch(body: Any) -> list[Job]:
-    out: list[Job] = []
-    if not isinstance(body, dict):
-        return out
-    items = body.get("data") or []
-    if not isinstance(items, list):
-        return out
-    for j in items:
-        if not isinstance(j, dict):
-            continue
-        jid = j.get("job_id")
-        if jid is None or str(jid).strip() == "":
-            continue
-        jid_str = str(jid).strip()
-
-        city = _as_str(j.get("job_city"))
-        state = _as_str(j.get("job_state"))
-        country_raw = _as_str(j.get("job_country"))
-        country_norm = "India" if country_raw.upper() == "IN" else country_raw
-        loc_parts: list[str] = []
-        for p in (city, state, country_norm):
-            if p and p not in loc_parts:
-                loc_parts.append(p)
-        location = _normalize_remote_location(", ".join(loc_parts), is_remote=bool(j.get("job_is_remote")))
-
-        posted_at = (
-            _normalize_posted_at(j.get("job_posted_at_datetime_utc"))
-            or _normalize_posted_at(j.get("job_posted_at_timestamp"))
-        )
-        salary = _format_salary(
-            j.get("job_min_salary"),
-            j.get("job_max_salary"),
-            j.get("job_salary_currency"),
-            j.get("job_salary_period"),
-        )
-
-        out.append(Job(
-            job_id=f"jsearch:{jid_str}",
-            ats="jsearch",
-            company=_as_str(j.get("employer_name")),
-            title=_as_str(j.get("job_title")),
-            location=location,
-            url=_as_str(j.get("job_apply_link")) or _as_str(j.get("job_google_link")),
-            description=strip_html(j.get("job_description")),
-            posted_at=posted_at,
-            salary=salary,
-        ))
-    return out
-
-
-def parse_serpapi(body: Any) -> list[Job]:
-    out: list[Job] = []
-    if not isinstance(body, dict):
-        return out
-    items = body.get("jobs_results") or []
-    if not isinstance(items, list):
-        return out
-    for j in items:
-        if not isinstance(j, dict):
-            continue
-        jid = j.get("job_id")
-        if jid is None or str(jid).strip() == "":
-            continue
-        jid_str = str(jid).strip()
-
-        ext = j.get("detected_extensions")
-        if not isinstance(ext, dict):
-            ext = {}
-
-        location = _normalize_remote_location(
-            _as_str(j.get("location")),
-            is_remote=bool(ext.get("work_from_home")),
-        )
-
-        url = ""
-        apply_opts = j.get("apply_options")
-        if isinstance(apply_opts, list):
-            for opt in apply_opts:
-                if isinstance(opt, dict):
-                    link = _as_str(opt.get("link"))
-                    if link:
-                        url = link
-                        break
-        if not url:
-            url = _as_str(j.get("share_link"))
-        if not url:
-            rel_links = j.get("related_links")
-            if isinstance(rel_links, list):
-                for rl in rel_links:
-                    if isinstance(rl, dict):
-                        link = _as_str(rl.get("link"))
-                        if link:
-                            url = link
-                            break
-
-        out.append(Job(
-            job_id=f"serpapi:{jid_str}",
-            ats="serpapi",
-            company=_as_str(j.get("company_name")),
-            title=_as_str(j.get("title")),
-            location=location,
-            url=url,
-            description=strip_html(j.get("description")),
-            posted_at=_parse_relative_date(ext.get("posted_at")),
-            salary=_as_str(ext.get("salary")) or None,
-        ))
-    return out
-
-
 ENDPOINTS = {
     "greenhouse":      ("https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true", parse_greenhouse),
     "lever":           ("https://api.lever.co/v0/postings/{slug}?mode=json", parse_lever),
@@ -896,24 +762,130 @@ ENDPOINTS = {
 }
 
 
+def _fetch_smartrecruiters_board(
+    slug: str,
+    company: str | None,
+    sess: Any,
+    warnings: list[str] | None,
+    max_pages: int = 5,
+    max_details: int = 50,
+) -> list[Job]:
+    """Fetch SmartRecruiters pages and hydrate summary records with details."""
+    base = ENDPOINTS["smartrecruiters"][0].format(slug=slug)
+    comp_name = company or slug
+    jobs: list[Job] = []
+    seen_ids: set[str] = set()
+    offset = 0
+    limit = 100
+    details_fetched = 0
+
+    for page in range(max_pages):
+        try:
+            if page == 0:
+                r = sess.get(base, headers=UA, timeout=TIMEOUT)
+            else:
+                r = sess.get(base, params={"offset": offset, "limit": limit},
+                             headers=UA, timeout=TIMEOUT)
+            try:
+                if r.status_code != 200:
+                    _warn(f"smartrecruiters/{slug} -> HTTP {r.status_code}", warnings)
+                    break
+                body = r.json()
+            finally:
+                r.close()
+        except Exception as e:
+            _warn(f"smartrecruiters/{slug} -> {type(e).__name__}", warnings)
+            break
+
+        page_jobs = parse_smartrecruiters(slug, comp_name, body)
+        items = body.get("content") if isinstance(body, dict) else None
+        if not isinstance(items, list):
+            items = []
+        ref_by_id: dict[str, str] = {}
+        for item in items:
+            if isinstance(item, dict):
+                ref = _as_str(item.get("ref"))
+                if ref:
+                    ref_by_id[str(item.get("id"))] = ref
+
+        # List records may only carry a ref; hydrate the ones that would
+        # otherwise reach screening with an empty description.
+        for job in page_jobs:
+            if job.description or details_fetched >= max_details:
+                continue
+            jid = job.job_id.rsplit(":", 1)[-1]
+            ref = ref_by_id.get(jid)
+            if not ref:
+                continue
+            try:
+                detail_url = (
+                    f"https://api.smartrecruiters.com/v1/companies/"
+                    f"{quote(slug, safe='')}/postings/{quote(jid, safe='')}"
+                )
+                details_fetched += 1
+                dr = sess.get(
+                    detail_url, headers=UA, timeout=TIMEOUT,
+                    allow_redirects=False,
+                )
+                try:
+                    if dr.status_code == 200:
+                        detail = dr.json()
+                        job.description = _smartrecruiters_description(detail) or job.description
+                        if not job.salary:
+                            job.salary = _as_str(detail.get("salary")) or None
+                        job.url = (
+                            _as_str(detail.get("applyUrl"))
+                            or _as_str(detail.get("postingUrl"))
+                            or job.url
+                        )
+                    else:
+                        _warn(
+                            f"smartrecruiters/{slug}/{jid} details -> HTTP {dr.status_code}",
+                            warnings,
+                        )
+                finally:
+                    dr.close()
+            except Exception as e:
+                _warn(f"smartrecruiters/{slug}/{jid} details -> {type(e).__name__}", warnings)
+
+        for job in page_jobs:
+            if job.job_id not in seen_ids:
+                seen_ids.add(job.job_id)
+                jobs.append(job)
+
+        try:
+            total = int(body.get("totalFound")) if isinstance(body, dict) else None
+        except (TypeError, ValueError):
+            total = None
+        raw_count = len(items)
+        if total is None or raw_count == 0 or offset + raw_count >= total:
+            break
+        offset += raw_count
+
+    return jobs
+
+
 def fetch_board(ats: str, slug: str, company: str | None = None,
-                session: requests.Session | None = None) -> list[Job]:
+                session: requests.Session | None = None,
+                warnings: list[str] | None = None) -> list[Job]:
     """Hit one company's public board. Returns [] on any failure (never raises)."""
     if ats not in ENDPOINTS:
         raise ValueError(f"unknown ATS: {ats}")
     url_tpl, parser = ENDPOINTS[ats]
     sess = session or requests
+    if ats == "smartrecruiters":
+        return _fetch_smartrecruiters_board(slug, company, sess, warnings)
     try:
         r = sess.get(url_tpl.format(slug=slug), headers=UA, timeout=TIMEOUT)
         try:
             if r.status_code != 200:
-                print(f"  ! {ats}/{slug} -> HTTP {r.status_code}")
+                _warn(f"{ats}/{slug} -> HTTP {r.status_code}", warnings)
                 return []
             return parser(slug, company or slug, r.json())
         finally:
             r.close()
     except Exception as e:  # dead slug, rate limit, network blip
-        print(f"  ! {ats}/{slug} -> {type(e).__name__}: {e}")
+        _warn(f"{ats}/{slug} -> {type(e).__name__}", warnings)
         return []
 
 
@@ -958,15 +930,43 @@ def fetch_himalayas(
     session: requests.Session | None = None,
     *,
     warnings: list[str] | None = None,
+    max_pages: int = 5,
 ) -> list[Job]:
-    """Fetch from Himalayas public API. No key needed."""
-    return _fetch_public_feed(
-        "Himalayas",
-        "https://himalayas.app/jobs/api?limit=100",
-        parse_himalayas,
-        session=session,
-        warnings=warnings,
-    )
+    """Fetch from Himalayas public API, following its bounded cursor.
+
+    The browse endpoint caps each response well below the requested limit, so
+    one request is not enough to see the whole feed.
+    """
+    sess = session or requests
+    url = "https://himalayas.app/jobs/api?limit=100"
+    jobs: list[Job] = []
+    seen_cursors: set[str] = set()
+    for _ in range(max_pages):
+        try:
+            r = sess.get(url, headers=UA, timeout=TIMEOUT)
+            try:
+                if r.status_code != 200:
+                    _warn(f"Himalayas -> HTTP {r.status_code}", warnings)
+                    break
+                body = r.json()
+                jobs.extend(parse_himalayas(body))
+                cursor = (
+                    body.get("nextCursor") or body.get("next_cursor")
+                    if isinstance(body, dict) else None
+                )
+                if not cursor:
+                    break
+                cursor_str = str(cursor)
+                if cursor_str in seen_cursors:
+                    break
+                seen_cursors.add(cursor_str)
+                url = f"https://himalayas.app/jobs/api?limit=100&cursor={quote(cursor_str)}"
+            finally:
+                r.close()
+        except Exception as e:
+            _warn(f"Himalayas -> {type(e).__name__}", warnings)
+            break
+    return jobs
 
 
 def fetch_arbeitnow(
@@ -984,200 +984,31 @@ def fetch_arbeitnow(
     )
 
 
-def fetch_adzuna(
-    queries: list[str],
-    cfg: dict,
-    session: requests.Session | None = None,
-    *,
-    warnings: list[str] | None = None,
-) -> list[Job]:
-    """Fetch from Adzuna India API. Returns [] with warning if keys missing or quota exceeded."""
-    app_id = (os.getenv("ADZUNA_APP_ID") or "").strip()
-    app_key = (os.getenv("ADZUNA_APP_KEY") or "").strip()
-    if not app_id or not app_key:
-        _warn("ADZUNA_APP_ID / ADZUNA_APP_KEY missing, skipped", warnings)
-        return []
-    if not queries:
-        return []
-
-    api_cfg = _api_cfg(cfg, "adzuna")
-    country = _as_str(api_cfg.get("country")).lower() or "in"
-    location = _as_str(api_cfg.get("location")) or "Bangalore"
-    results_per_page = _safe_pos_int(api_cfg.get("results_per_page"), 50)
-    max_pages = _safe_pos_int(api_cfg.get("max_pages"), 2)
-    max_queries = _safe_pos_int(api_cfg.get("max_queries_per_run"), len(queries))
-    max_age = _max_age_cfg(cfg)
-
-    sess = session or requests
-    jobs: list[Job] = []
-    for q in list(queries)[:max_queries]:
-        if not isinstance(q, str) or not q.strip():
+def fetch_all(companies: Iterable[dict], sleep: float = 0.0, max_workers: int = 10,
+              warnings: list[str] | None = None) -> list[Job]:
+    comp_list: list[dict] = []
+    for c in companies:
+        if not isinstance(c, dict):
             continue
-        q_clean = q.strip()
-        for page in range(1, max_pages + 1):
-            url = f"https://api.adzuna.com/v1/api/jobs/{country}/search/{page}"
-            params: dict[str, Any] = {
-                "app_id": app_id,
-                "app_key": app_key,
-                "what": q_clean,
-                "where": location,
-                "results_per_page": results_per_page,
-            }
-            if max_age is not None:
-                params["max_days_old"] = max_age
-            try:
-                r = sess.get(url, params=params, headers=UA, timeout=TIMEOUT)
-                try:
-                    if r.status_code in (401, 402, 403, 429):
-                        _warn(f"Adzuna HTTP {r.status_code}, skipped remaining queries", warnings)
-                        return jobs
-                    if r.status_code != 200:
-                        _warn(f"Adzuna HTTP {r.status_code}", warnings)
-                        break
-                    body = r.json()
-                    jobs.extend(parse_adzuna(body, country=country))
-                    raw_results = body.get("results") if isinstance(body, dict) else None
-                    if not isinstance(raw_results, list) or len(raw_results) < results_per_page:
-                        break
-                finally:
-                    r.close()
-            except Exception as e:
-                _warn(f"Adzuna -> {type(e).__name__}", warnings)
-                break
-    return jobs
-
-
-def fetch_jsearch(
-    queries: list[str],
-    cfg: dict,
-    session: requests.Session | None = None,
-    *,
-    warnings: list[str] | None = None,
-) -> list[Job]:
-    """Fetch from JSearch via RapidAPI. Returns [] with warning if key missing or quota exceeded."""
-    api_key = (os.getenv("JSEARCH_API_KEY") or "").strip()
-    if not api_key:
-        _warn("JSEARCH_API_KEY missing, skipped", warnings)
-        return []
-    if not queries:
-        return []
-
-    api_cfg = _api_cfg(cfg, "jsearch")
-    country = _as_str(api_cfg.get("country")).upper() or "IN"
-    date_posted = _as_str(api_cfg.get("date_posted"))
-    if not date_posted:
-        max_age = _max_age_cfg(cfg)
-        if max_age is not None and max_age <= 1:
-            date_posted = "today"
-        elif max_age is not None and max_age <= 3:
-            date_posted = "3days"
-        elif max_age is not None and max_age <= 7:
-            date_posted = "week"
-        else:
-            date_posted = "month"
-    max_queries = _safe_pos_int(api_cfg.get("max_queries_per_run"), 10)
-    max_pages = _safe_pos_int(api_cfg.get("max_pages"), 1)
-
-    headers = {
-        **UA,
-        "X-RapidAPI-Key": api_key,
-        "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
-    }
-    sess = session or requests
-    jobs: list[Job] = []
-    for q in list(queries)[:max_queries]:
-        if not isinstance(q, str) or not q.strip():
+        ats = c.get("ats")
+        slug = c.get("slug")
+        if not isinstance(ats, str) or not ats or not slug:
             continue
-        params = {
-            "query": q.strip(),
-            "page": "1",
-            "num_pages": str(max_pages),
-            "date_posted": date_posted,
-            "country": country,
-        }
-        try:
-            r = sess.get(
-                "https://jsearch.p.rapidapi.com/search",
-                params=params,
-                headers=headers,
-                timeout=TIMEOUT,
-            )
-            try:
-                if r.status_code in (401, 402, 403, 429):
-                    _warn(f"JSearch HTTP {r.status_code}, skipped remaining queries", warnings)
-                    return jobs
-                if r.status_code != 200:
-                    _warn(f"JSearch HTTP {r.status_code}", warnings)
-                    continue
-                jobs.extend(parse_jsearch(r.json()))
-            finally:
-                r.close()
-        except Exception as e:
-            _warn(f"JSearch -> {type(e).__name__}", warnings)
+        if ats not in ENDPOINTS:
+            _warn(f"skipping {c.get('name') or slug}: unknown ATS {ats!r}", warnings)
             continue
-    return jobs
-
-
-def fetch_serpapi(
-    queries: list[str],
-    cfg: dict,
-    session: requests.Session | None = None,
-    *,
-    warnings: list[str] | None = None,
-) -> list[Job]:
-    """Fetch from SerpAPI Google Jobs. Returns [] with warning if key missing or quota exceeded."""
-    api_key = (os.getenv("SERPAPI_API_KEY") or "").strip()
-    if not api_key:
-        _warn("SERPAPI_API_KEY missing, skipped", warnings)
-        return []
-    if not queries:
-        return []
-
-    api_cfg = _api_cfg(cfg, "serpapi")
-    gl = _as_str(api_cfg.get("gl") or api_cfg.get("country")).lower() or "in"
-    hl = _as_str(api_cfg.get("hl")).lower() or "en"
-    max_queries = _safe_pos_int(api_cfg.get("max_queries_per_run"), len(queries))
-
-    sess = session or requests
-    jobs: list[Job] = []
-    for q in list(queries)[:max_queries]:
-        if not isinstance(q, str) or not q.strip():
-            continue
-        params = {
-            "engine": "google_jobs",
-            "q": q.strip(),
-            "gl": gl,
-            "hl": hl,
-            "api_key": api_key,
-        }
-        try:
-            r = sess.get("https://serpapi.com/search", params=params, headers=UA, timeout=TIMEOUT)
-            try:
-                if r.status_code in (401, 402, 403, 429):
-                    _warn(f"SerpAPI HTTP {r.status_code}, skipped remaining queries", warnings)
-                    return jobs
-                if r.status_code != 200:
-                    _warn(f"SerpAPI HTTP {r.status_code}", warnings)
-                    continue
-                jobs.extend(parse_serpapi(r.json()))
-            finally:
-                r.close()
-        except Exception as e:
-            _warn(f"SerpAPI -> {type(e).__name__}", warnings)
-            continue
-    return jobs
-
-
-def fetch_all(companies: Iterable[dict], sleep: float = 0.0, max_workers: int = 10) -> list[Job]:
-    comp_list = [c for c in companies if isinstance(c, dict) and c.get("ats") and c.get("slug")]
+        comp_list.append(c)
     if not comp_list:
         return []
 
     jobs: list[Job] = []
-    if max_workers <= 1:
+    # A positive sleep is a request-pacing contract; the concurrent branch
+    # cannot honor it, so route it through the sequential branch.
+    if max_workers <= 1 or sleep > 0:
         with requests.Session() as session:
             for c in comp_list:
-                got = fetch_board(c["ats"], c["slug"], c.get("name"), session=session)
+                got = fetch_board(c["ats"], c["slug"], c.get("name"),
+                                  session=session, warnings=warnings)
                 if got:
                     print(f"  {c.get('name') or c['slug']:<28} {len(got):>4} jobs  ({c['ats']})")
                 jobs.extend(got)
@@ -1186,7 +1017,11 @@ def fetch_all(companies: Iterable[dict], sleep: float = 0.0, max_workers: int = 
         return jobs
 
     def _fetch_one(c: dict) -> tuple[dict, list[Job]]:
-        got = fetch_board(c["ats"], c["slug"], c.get("name"))
+        try:
+            got = fetch_board(c["ats"], c["slug"], c.get("name"), warnings=warnings)
+        except Exception as e:
+            _warn(f"{c['ats']}/{c['slug']} -> {type(e).__name__}", warnings)
+            got = []
         return c, got
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -1207,8 +1042,6 @@ def fetch_configured(cfg: dict, companies: list[dict]) -> tuple[list[Job], dict[
     sources = cfg_dict.get("sources") or {}
     if not isinstance(sources, dict):
         sources = {}
-    raw_queries = cfg_dict.get("search_queries") or []
-    queries = [q for q in raw_queries if isinstance(q, str) and q.strip()] if isinstance(raw_queries, list) else []
 
     all_jobs: list[Job] = []
     warnings: list[str] = []
@@ -1232,10 +1065,11 @@ def fetch_configured(cfg: dict, companies: list[dict]) -> tuple[list[Job], dict[
     if allowed_ats:
         filtered_companies = [
             c for c in comp_list
-            if isinstance(c, dict) and c.get("ats") in allowed_ats and c.get("slug")
+            if isinstance(c, dict) and isinstance(c.get("ats"), str)
+            and c.get("ats") in allowed_ats and c.get("slug")
         ]
         try:
-            ats_jobs = fetch_all(filtered_companies)
+            ats_jobs = fetch_all(filtered_companies, warnings=warnings)
         except Exception as e:
             _warn(f"ATS boards -> {type(e).__name__}", warnings)
             ats_jobs = []
@@ -1245,9 +1079,6 @@ def fetch_configured(cfg: dict, companies: list[dict]) -> tuple[list[Job], dict[
     feeds_cfg = sources.get("feeds") or {}
     if not isinstance(feeds_cfg, dict):
         feeds_cfg = {}
-    apis_cfg = sources.get("search_apis") or {}
-    if not isinstance(apis_cfg, dict):
-        apis_cfg = {}
 
     with requests.Session() as session:
         for feed_name, feed_fn in (
@@ -1263,21 +1094,6 @@ def fetch_configured(cfg: dict, companies: list[dict]) -> tuple[list[Job], dict[
                     got = []
                 all_jobs.extend(got)
                 source_counts[feed_name] = len(got)
-
-        for api_name, api_fn in (
-            ("adzuna", fetch_adzuna),
-            ("jsearch", fetch_jsearch),
-            ("serpapi", fetch_serpapi),
-        ):
-            api_sub = apis_cfg.get(api_name)
-            if isinstance(api_sub, dict) and api_sub.get("enabled"):
-                try:
-                    got = api_fn(queries, cfg_dict, session, warnings=warnings)
-                except Exception as e:
-                    _warn(f"{api_name} -> {type(e).__name__}", warnings)
-                    got = []
-                all_jobs.extend(got)
-                source_counts[api_name] = len(got)
 
     source_counts["warnings"] = warnings
     return all_jobs, source_counts

@@ -29,9 +29,9 @@ filters:
     - '\b(software|backend|back-end|full[\s-]?stack|web)\b.*\b(engineer|developer|intern|trainee|apprentice|associate)\b'
     - '\b(engineer|developer|intern|trainee|apprentice|associate)\b.*\b(software|backend|back-end|full[\s-]?stack|web)\b'
     - '\bsde\b'
-    # Part-time engineering & security roles.
-    - '\bpart[- ]?time\b.*\b(engineer|developer|intern|trainee|apprentice|analyst|researcher)\b'
-    - '\b(engineer|developer|intern|trainee|apprentice|analyst|researcher)\b.*\bpart[- ]?time\b'
+    # Part-time roles must still name a target technical domain.
+    - '\bpart[- ]?time\b.*\b(cyber[\s-]?security|infosec|appsec|soc|malware|threat|detection|incident response|vulnerability|penetration test(?:er|ing)?|pentest(?:er|ing)?|network(?:ing)?|software|backend|back-end|full[\s-]?stack|web|python|sde|ai|ml|machine learning|deep learning|artificial intelligence)\b'
+    - '\b(cyber[\s-]?security|infosec|appsec|soc|malware|threat|detection|incident response|vulnerability|penetration test(?:er|ing)?|pentest(?:er|ing)?|network(?:ing)?|software|backend|back-end|full[\s-]?stack|web|python|sde|ai|ml|machine learning|deep learning|artificial intelligence)\b.*\bpart[- ]?time\b'
 
   # Anything matching these is dropped even if an include matched.
   exclude_titles:
@@ -94,22 +94,6 @@ tracker_csv: out/tracker.csv
 sources:
   use_companies_file: true   # keep scanning all 98 ATS boards
 
-  # Aggregator APIs (need API keys in .env)
-  search_apis:
-    adzuna:
-      enabled: true
-      country: in
-      location: "Bangalore"
-      results_per_page: 50
-      max_pages: 2
-    jsearch:
-      enabled: true
-      country: IN
-      date_posted: month
-      max_queries_per_run: 10
-    serpapi:
-      enabled: false          # user can flip to true after adding key
-
   # No-key public feeds
   feeds:
     remotive: true
@@ -121,14 +105,6 @@ sources:
     workable: true
     smartrecruiters: true
     recruitee: true
-
-# Search queries used by Adzuna / JSearch / SerpAPI
-search_queries:
-  - "cybersecurity intern Bangalore"
-  - "network security engineer Bangalore"
-  - "software engineer entry level Bangalore"
-  - "security analyst intern Bangalore"
-  - "backend developer fresher Bangalore"
 
 # Companies whose unstated-pay jobs we trust (supplement companies.yaml)
 recognized_companies:
