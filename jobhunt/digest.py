@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from .fetch import Job
 
@@ -14,20 +16,51 @@ TEXT = "#e6e8ec"
 MUTED = "#8b93a3"
 ACCENT = "#7c9cff"
 
+_SOURCE_LABELS = {
+    "ats_boards": "ATS boards",
+    "remotive": "Remotive",
+    "himalayas": "Himalayas",
+    "arbeitnow": "Arbeitnow",
+    "adzuna": "Adzuna",
+    "jsearch": "JSearch",
+    "serpapi": "SerpAPI",
+    "mock": "Mock",
+}
+
+_ROLE_PILL_RULES = (
+    (re.compile(r"\bintern(?:s|ship)?\b", re.I), "Intern", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
+    (re.compile(r"\bapprentice(?:s|ship)?\b", re.I), "Apprentice", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
+    (re.compile(r"\btrainee(?:s|ship)?\b", re.I), "Trainee", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
+    (re.compile(r"\bentry[\s-]?level\b", re.I), "Entry-Level", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
+    (re.compile(r"\bpart[\s-]?time\b", re.I), "Part-Time", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
+)
+
+_LOC_PILL_RULES = (
+    (re.compile(r"\b(?:bangalore|bengaluru)\b", re.I), "Bangalore", "background:#1a2a3a;color:#7c9cff;border:1px solid #2a3f5f;"),
+    (re.compile(r"\b(?:remote|wfh|work\s+from\s+home)\b", re.I), "Remote", "background:#231f3a;color:#c4b5fd;border:1px solid #38305a;"),
+    (re.compile(r"\bhybrid\b", re.I), "Hybrid", "background:#2d2618;color:#d29922;border:1px solid #4a3d20;"),
+)
+
+
+def _format_score(score: float | None) -> str:
+    if isinstance(score, (int, float)) and not isinstance(score, bool):
+        return f"{float(score):.1f}"
+    return "—"
+
 
 def _badge(score: float | None) -> str:
-    s = score or 0
+    s = float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else 0.0
     color = "#3fb950" if s >= 8.5 else "#d29922" if s >= 7 else "#8b949e"
     return (f'<span style="background:{color};color:#0f1115;font-weight:700;'
             f'padding:3px 9px;border-radius:999px;font-size:13px;">{s:.1f}</span>')
 
 
-def _bullets(items: list[str]) -> str:
-    if not items:
+def _bullets(items: list[str] | Any) -> str:
+    if not items or not isinstance(items, (list, tuple)):
         return ""
     lis = "".join(
         f'<li style="margin:0 0 6px 0;color:{TEXT};font-size:14px;line-height:1.5;">'
-        f'{html.escape(str(i))}</li>' for i in items if i)
+        f'{html.escape(str(i))}</li>' for i in items if i is not None and str(i))
     return f'<ul style="margin:8px 0 0 0;padding-left:18px;">{lis}</ul>' if lis else ""
 
 
@@ -39,15 +72,88 @@ def _section(label: str, body: str) -> str:
             f'text-transform:uppercase;font-weight:700;">{label}</div>{body}</div>')
 
 
+def _pills(j: Job) -> str:
+    title = str(j.title) if j.title is not None else ""
+    location = str(j.location) if j.location is not None else ""
+    pills: list[str] = []
+    base = ("display:inline-block;padding:2px 8px;border-radius:999px;"
+            "font-size:11px;font-weight:600;margin:0 6px 4px 0;")
+    for pat, label, style in _ROLE_PILL_RULES:
+        if pat.search(title):
+            pills.append(f'<span style="{base}{style}">{html.escape(label)}</span>')
+    for pat, label, style in _LOC_PILL_RULES:
+        if pat.search(location):
+            pills.append(f'<span style="{base}{style}">{html.escape(label)}</span>')
+    return f'<div style="margin-top:6px;">{"".join(pills)}</div>' if pills else ""
+
+
+def _quick_scan(jobs: list[Job]) -> str:
+    if not jobs:
+        return ""
+    lis: list[str] = []
+    for j in jobs:
+        title = (str(j.title).strip() if j.title is not None else "") or "Untitled"
+        company = (str(j.company).strip() if j.company is not None else "") or "—"
+        score_str = _format_score(j.score)
+        sal_str = (str(j.salary).strip() if j.salary is not None else "") or "Unstated"
+        line = f"{title} @ {company} — {score_str} — {sal_str}"
+        lis.append(f'<li style="margin:0 0 4px 0;color:{TEXT};">{html.escape(line)}</li>')
+    return (
+        f'<div style="background:{CARD};border:1px solid {LINE};border-radius:12px;'
+        f'padding:14px 18px;margin-bottom:14px;">'
+        f'<div style="color:{MUTED};font-size:11px;letter-spacing:.09em;'
+        f'text-transform:uppercase;font-weight:700;margin-bottom:8px;">Quick scan</div>'
+        f'<ol style="margin:0;padding-left:20px;color:{TEXT};font-size:13px;line-height:1.6;">'
+        f'{"".join(lis)}</ol></div>'
+    )
+
+
+def _format_source_stats(source_counts: dict | None) -> tuple[str, list[str]]:
+    if not isinstance(source_counts, dict):
+        return "", []
+    parts: list[str] = []
+    for k, v in source_counts.items():
+        if k == "warnings":
+            continue
+        if isinstance(v, int) and not isinstance(v, bool):
+            key = str(k)
+            label = _SOURCE_LABELS.get(key) or key.replace("_", " ").strip().title()
+            parts.append(f"{html.escape(label)} ({v:,})")
+    raw_warnings = source_counts.get("warnings")
+    warnings: list[str] = []
+    if isinstance(raw_warnings, (list, tuple)):
+        warnings = [str(w).strip() for w in raw_warnings if w is not None and str(w).strip()]
+    elif isinstance(raw_warnings, str) and raw_warnings.strip():
+        warnings = [raw_warnings.strip()]
+    summary = f"Sources: {' · '.join(parts)}" if parts else ""
+    return summary, warnings
+
+
 def _card(j: Job) -> str:
-    d = j.draft or {}
-    meta = " · ".join(x for x in [j.company, j.location or "—", j.ats] if x)
+    d = j.draft if isinstance(j.draft, dict) else {}
+    title = str(j.title) if j.title is not None else ""
+    company = str(j.company) if j.company is not None else ""
+    location = str(j.location) if j.location is not None else ""
+    ats = str(j.ats) if j.ats is not None else ""
+    url = str(j.url) if j.url is not None else ""
+    job_id = str(j.job_id) if j.job_id is not None else ""
+    posted_at = str(j.posted_at).strip() if j.posted_at is not None else ""
+    reason = str(j.reason) if j.reason is not None else ""
+    sal = str(j.salary).strip() if j.salary is not None else ""
+
+    meta = " · ".join(x for x in [company, location or "—", ats] if x)
 
     para = lambda t: (f'<p style="margin:8px 0 0 0;color:{TEXT};font-size:14px;'
-                      f'line-height:1.6;">{html.escape(t)}</p>') if t else ""
+                      f'line-height:1.6;">{html.escape(str(t))}</p>') if t else ""
 
-    cover = d.get("cover_note")
-    assessment = j.assessment or {}
+    salary_html = (
+        f'<div style="color:{MUTED if "unstated" in sal.lower() else TEXT};'
+        f'font-size:13px;font-weight:600;margin-top:6px;">💰 {html.escape(sal)}</div>'
+    ) if sal else ""
+    pills_html = _pills(j)
+
+    cover = str(d.get("cover_note")) if d.get("cover_note") is not None else ""
+    assessment = j.assessment if isinstance(j.assessment, dict) else {}
     status = {"eligible": "Good fit on the checked requirements",
               "uncertain": "Conditional match — confirm requirements before applying",
               "ineligible": "Does not meet a stated requirement"}.get(str(assessment.get("eligibility")), "")
@@ -64,49 +170,67 @@ def _card(j: Job) -> str:
             f'border:1px solid {LINE};border-radius:8px;color:{TEXT};font-size:14px;'
             f'line-height:1.6;white-space:pre-wrap;">{html.escape(cover)}</div>')
 
+    fit_summary = str(d.get("fit_summary")) if d.get("fit_summary") is not None else ""
+
     return f"""
 <div style="background:{CARD};border:1px solid {LINE};border-radius:12px;padding:18px;margin-bottom:14px;">
   <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-    <div style="font-size:17px;font-weight:700;color:{TEXT};">{html.escape(j.title)}</div>
+    <div style="font-size:17px;font-weight:700;color:{TEXT};">{html.escape(title)}</div>
     <div style="padding-left:12px;">{_badge(j.score)}</div>
   </div>
   <div style="color:{MUTED};font-size:13px;margin-top:5px;">{html.escape(meta)}</div>
-  {para('Board date: ' + j.posted_at) if j.posted_at else ''}
-  {para(j.reason or "")}
+  {salary_html}
+  {pills_html}
+  {para('Board date: ' + posted_at) if posted_at else ''}
+  {para(reason)}
   {_section("Eligibility", para(status))}
   {_section("Requirement evidence", evidence_html)}
-  {_section("Why it fits", para(d.get("fit_summary", "")))}
+  {_section("Why it fits", para(fit_summary))}
   {_section("Resume bullets for this role", _bullets(d.get("tailored_bullets", [])))}
   {_section("Requirements to verify", _bullets(d.get("gaps", [])) or (para("No gaps flagged in the checked requirements. Review the full posting.") if assessment else ""))}
   {cover_html}
   {_section("Ask them", _bullets(d.get("questions_to_ask", [])))}
   <div style="margin-top:16px;">
-    <a href="{html.escape(j.url)}" style="display:inline-block;background:{ACCENT};
+    <a href="{html.escape(url)}" style="display:inline-block;background:{ACCENT};
        color:#0f1115;font-weight:700;font-size:14px;text-decoration:none;
        padding:10px 18px;border-radius:8px;">Open &amp; apply →</a>
-    <span style="color:{MUTED};font-size:11px;margin-left:10px;">{html.escape(j.job_id)}</span>
+    <span style="color:{MUTED};font-size:11px;margin-left:10px;">{html.escape(job_id)}</span>
   </div>
 </div>"""
 
 
 def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
-          screened: int | None = None, passed_filters: int | None = None) -> tuple[str, str]:
+          screened: int | None = None, passed_filters: int | None = None,
+          source_counts: dict | None = None) -> tuple[str, str]:
     today = datetime.now(timezone.utc).strftime("%d %b %Y")
     subject = (f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} worth your time — {today}"
                if jobs else f"No new matches today — {today}")
 
+    source_summary, warnings = _format_source_stats(source_counts)
+    source_lines_html = ""
+    if source_summary:
+        source_lines_html += f'<div style="margin-top:4px;">{source_summary}</div>'
+    for w in warnings:
+        source_lines_html += f'<div style="color:#d29922;margin-top:3px;">⚠️ {html.escape(w)}</div>'
+
     if jobs:
-        body = "".join(_card(j) for j in jobs)
+        body = _quick_scan(jobs) + "".join(_card(j) for j in jobs)
     else:
+        empty_source_html = (
+            f'<div style="margin-top:12px;padding-top:12px;border-top:1px solid {LINE};'
+            f'font-size:13px;">{source_lines_html}</div>'
+        ) if source_lines_html else ""
         body = (f'<div style="background:{CARD};border:1px solid {LINE};border-radius:12px;'
                 f'padding:24px;color:{MUTED};font-size:14px;">Scanned {scanned} postings, '
                 f'no new matches in this run. Review your filters or use a refresh '
-                f'to reconsider previously reviewed jobs.</div>')
+                f'to reconsider previously reviewed jobs.{empty_source_html}</div>')
 
     passed = candidates if passed_filters is None else passed_filters
     progress = f"{passed} passed filters · {candidates} available for review"
     if screened is not None:
         progress += f" · {screened} scored this run"
+
+    stats_safe = stats if isinstance(stats, dict) else {}
 
     html_doc = f"""<!doctype html><html><body style="margin:0;padding:20px;background:{BG};
 font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
@@ -115,7 +239,8 @@ font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
   <div style="color:{MUTED};font-size:13px;margin:6px 0 20px 0;">
     {today} · scanned {scanned} postings · {progress} ·
     {len(jobs)} made the cut<br>
-    tracker before this run: {stats.get('tracked', 0)} reviewed · {stats.get('applied', 0)} applied
+    tracker before this run: {stats_safe.get('tracked', 0)} reviewed · {stats_safe.get('applied', 0)} applied
+    {source_lines_html}
   </div>
   {body}
   <div style="color:{MUTED};font-size:11px;line-height:1.6;margin-top:18px;
