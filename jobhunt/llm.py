@@ -360,11 +360,62 @@ def screen(jobs: list[Job], profile: dict, batch_size: int = 8, jd_chars: int = 
                     score = min(score, 7.0)
                 j.score = score
             except (TypeError, ValueError) as e:
+                retry_error = e
                 j.score = None
                 j.assessment = {}
-                print(f"  ! invalid score/evidence for {j.job_id} "
-                      f"({type(e).__name__}: {e}); left pending for retry")
-                continue
+                if require_evidence:
+                    retry_payload = [{
+                        "job_id": j.job_id,
+                        "company": j.company,
+                        "title": j.title,
+                        "location": j.location,
+                        "description": j.description[:jd_chars],
+                        "requirements_to_check": [{"id": i, "text": text} for i, text in enumerate(
+                            extract_requirements(j.description[:jd_chars]))],
+                    }]
+                    try:
+                        retry_raw = provider.complete(
+                            model,
+                            SCREEN_SYSTEM + EVIDENCE_PROMPT,
+                            f"EVALUATION DATE (UTC): {datetime.now(timezone.utc).date().isoformat()}\n"
+                            f"CANDIDATE PROFILE:\n{profile_blob}\n\n"
+                            f"CANDIDATE FACTS:\n{json.dumps(_profile_facts(profile), ensure_ascii=False)}\n\n"
+                            f"RETRY ONE INVALID ASSESSMENT. Return a complete evidence assessment for "
+                            f"the job below. Do not omit any numbered requirement.\n\n"
+                            f"JOBS:\n{json.dumps(retry_payload, ensure_ascii=False)}",
+                            SCREEN_MAX_TOKENS,
+                            json_mode=True,
+                        )
+                        retry_item = next(
+                            (item for item in _as_list(parse_json(retry_raw))
+                             if item.get("job_id") == j.job_id),
+                            None,
+                        )
+                        if retry_item is None:
+                            raise ValueError("retry returned no result for the requested job")
+                        retry_value = retry_item.get("score")
+                        if retry_value is None or isinstance(retry_value, bool):
+                            raise ValueError("missing or invalid score")
+                        retry_score = float(retry_value)
+                        if not math.isfinite(retry_score):
+                            raise ValueError("score must be finite")
+                        j.assessment = _assessment(
+                            retry_item, j, profile, jd_chars=jd_chars,
+                        )
+                        retry_score = max(0.0, min(10.0, retry_score))
+                        if j.assessment.get("eligibility") == "ineligible":
+                            retry_score = min(retry_score, 4.0)
+                        elif j.assessment.get("eligibility") == "uncertain":
+                            retry_score = min(retry_score, 7.0)
+                        j.score = retry_score
+                        r = retry_item
+                        print(f"  i evidence retry succeeded for {j.job_id}")
+                    except (LLMError, TypeError, ValueError, KeyError) as retry_exception:
+                        retry_error = retry_exception
+                if j.score is None:
+                    print(f"  ! invalid score/evidence for {j.job_id} "
+                          f"({type(retry_error).__name__}: {retry_error}); left pending for retry")
+                    continue
             j.reason = str(r.get("reason", "")).strip()
             if j.assessment.get("eligibility") in {"uncertain", "ineligible"}:
                 verdict = "gap" if j.assessment["eligibility"] == "ineligible" else "unknown"

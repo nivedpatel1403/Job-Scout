@@ -206,6 +206,40 @@ def test_a_provider_error_does_not_abort_screening():
     assert jobs[3].score == 8.0
 
 
+def test_invalid_evidence_is_retried_once_with_fact_ids():
+    jobs = make_jobs(1, desc="Requirements\nGo and Kubernetes required")
+    invalid = [{
+        "job_id": jobs[0].job_id,
+        "score": 9,
+        "reason": "invalid batch result",
+        "eligibility": "eligible",
+        "evidence": [{
+            "requirement": "Go and Kubernetes required",
+            "candidate_fact_ids": [],
+            "verdict": "meets",
+        }],
+    }]
+    valid = [{
+        "job_id": jobs[0].job_id,
+        "score": 9,
+        "reason": "strong fit",
+        "eligibility": "eligible",
+        "evidence": [{
+            "requirement": "Go and Kubernetes required",
+            "candidate_fact_ids": ["core_skills:0", "core_skills:1"],
+            "verdict": "meets",
+        }],
+    }]
+    stub = StubProvider([json.dumps(invalid), json.dumps(valid)])
+
+    llm.screen(jobs, PROFILE, provider=stub, model="m", require_evidence=True)
+
+    assert jobs[0].score == 9.0
+    assert jobs[0].reason == "strong fit"
+    assert jobs[0].assessment["evidence"][0]["candidate_evidence"] == "Go | Kubernetes"
+    assert len(stub.calls) == 2
+
+
 # ----------------------------------------------------------------- draft ---
 
 def test_draft_kit_has_every_key_the_digest_renders():
