@@ -65,6 +65,13 @@ _UNKNOWN_CURRENCY_SUFFIX_RE = re.compile(
 
 _INR_CUR = r"(?:₹|(?<![a-zA-Z])(?:rs\.?|inr))"
 _ANN_UNIT = r"(?:per\s*(?:annum|year|yr)|a\s*year|annually|yearly|p\.?a\.?|\/\s*(?:year|yr|annum))(?![a-z0-9_])"
+_ANNUAL_CONTEXT_PREFIX_RE = re.compile(
+    r"\b(?:ctc|salary\s+package|annual(?:ly)?\s+(?:salary|compensation|pay|package)"
+    r"|(?:salary|compensation|pay|package)\s+(?:per\s+annum|per\s+year|annually|yearly))\b"
+    r"\s*(?:(?:is|of|around|approximately|estimated\s+at|will\s+be)\s*)?"
+    r"(?::|=|-)?\s*$",
+    re.IGNORECASE,
+)
 _WEEK_UNIT = r"(?:(?:\/|\bper\s+|\ba\s+)\s*(?:week|wk)s?\b|weekly\b)"
 _MONTH_UNIT_OPT_SEP = (
     r"(?:[ \t]*(?:\/[ \t]*|[ \t]+(?:per|a)[ \t]+)[ \t]*(?:month\b|monthly\b|mo\b|p\.?m\.?(?![a-z0-9_]))"
@@ -107,7 +114,8 @@ _FUTURE_PAY_RE = re.compile(
     r"|conversion\s+to\s+full[- ]?time)\b"
     r"[^;\n)]{0,80}?\d[\d,]*(?:\.\d+)?\s*(?:lpa|lakhs?|lacs?|k|m|cr)?"
     r"[^\n]*?(?=[.!?](?:\s|$)|\bcurrent\s+(?:stipend|salary|pay)\b"
-    r"|\b(?:stipend|salary|pay)\s*(?::|-|is\b|of\b|₹|rs\.?(?![a-z])|inr\b)|\n|$)",
+    r"|\b(?:stipend|salary|pay)\s*(?::|-|is\b|of\b|₹|rs\.?(?![a-z])|inr\b)"
+    r"(?![^;\n.!?]{0,80}\bafter\s+conversion\b)|\n|$)",
     re.IGNORECASE,
 )
 
@@ -328,13 +336,8 @@ def _extract_annual_from_text(text: str) -> float | None:
         match_text = lpa_m.group(0)
         is_lpa = bool(re.search(r"\blpa\b", match_text, re.IGNORECASE))
         has_annual_unit = bool(re.search(_ANN_UNIT, match_text, re.IGNORECASE))
-        before = text[max(0, lpa_m.start() - 40):lpa_m.start()]
-        has_annual_context = bool(re.search(
-            r"\b(?:ctc|salary\s+package|annual(?:ly)?\s+(?:salary|compensation|pay|package)"
-            r"|(?:salary|compensation|pay|package)\s+(?:per\s+annum|per\s+year|annually|yearly))\b",
-            before,
-            re.IGNORECASE,
-        ))
+        before = text[:lpa_m.start()]
+        has_annual_context = bool(_ANNUAL_CONTEXT_PREFIX_RE.search(before))
         if is_lpa or has_annual_unit or has_annual_context:
             v1 = float(lpa_m.group(1)) if lpa_m.group(1) else 0.0
             v2 = float(lpa_m.group(2))
@@ -343,14 +346,9 @@ def _extract_annual_from_text(text: str) -> float | None:
     # 2. Currency-prefixed 'L' shorthand requires annual context.
     for l_short_m in _L_SHORT_RE.finditer(text):
         match_text = l_short_m.group(0)
-        before = text[max(0, l_short_m.start() - 40):l_short_m.start()]
+        before = text[:l_short_m.start()]
         has_annual_unit = bool(re.search(_ANN_UNIT, match_text, re.IGNORECASE))
-        has_annual_context = bool(re.search(
-            r"\b(?:ctc|salary\s+package|annual(?:ly)?\s+(?:salary|compensation|pay|package)"
-            r"|(?:salary|compensation|pay|package)\s+(?:per\s+annum|per\s+year|annually|yearly))\b",
-            before,
-            re.IGNORECASE,
-        ))
+        has_annual_context = bool(_ANNUAL_CONTEXT_PREFIX_RE.search(before))
         if has_annual_unit or has_annual_context:
             v1 = float(l_short_m.group(1)) if l_short_m.group(1) else 0.0
             v2 = float(l_short_m.group(2))

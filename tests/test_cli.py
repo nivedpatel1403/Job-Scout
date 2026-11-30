@@ -340,6 +340,24 @@ def test_yaml_explicit_key_overrides_merged_value(tmp_path):
     assert cli._cfg(config)["profile_file"] == "explicit.json"
 
 
+def test_yaml_nested_merge_preserves_explicit_key_provenance(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "defaults: &defaults\n"
+        "  profile_file: inherited.json\n"
+        "nested: &nested\n"
+        "  <<: *defaults\n"
+        "  profile_file: explicit.json\n"
+        "<<: *nested\n",
+        encoding="utf-8",
+    )
+
+    loaded = cli._cfg(config)
+
+    assert loaded["nested"]["profile_file"] == "explicit.json"
+    assert loaded["profile_file"] == "explicit.json"
+
+
 def test_cli_rejects_non_mapping_config_root(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config.yaml").write_text("- not-a-mapping\n", encoding="utf-8")

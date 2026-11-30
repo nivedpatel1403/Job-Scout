@@ -101,6 +101,24 @@ def test_future_pay_mask_stops_before_currency_prefixed_stipend():
     assert extract_annual(None, description) is None
 
 
+@pytest.mark.parametrize("conditional_pay", [
+    "Salary: INR 30,000/month after conversion",
+    "Pay: 12 LPA after conversion",
+])
+def test_salary_label_with_conversion_continuation_stays_masked(conditional_pay):
+    description = f"PPO 8 LPA; {conditional_pay}"
+
+    assert extract_stipend(None, description) is None
+    assert extract_annual(None, description) is None
+
+
+def test_current_salary_label_still_ends_future_pay_mask():
+    description = "PPO 8 LPA; current salary: INR 30,000/month"
+
+    assert extract_stipend(None, description) == 30000.0
+    assert extract_annual(None, description) is None
+
+
 def test_future_pay_mask_stops_at_sentence_boundary_before_current_salary():
     description = "PPO 8 LPA. Salary: ₹30,000/month."
 

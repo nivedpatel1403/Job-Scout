@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 from yaml.constructor import ConstructorError
-from yaml.nodes import MappingNode
+from yaml.nodes import MappingNode, Node, SequenceNode
 
 from . import digest as digest_mod
 from . import llm, mailer
@@ -33,7 +33,36 @@ class ConfigError(ValueError):
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
-    pass
+    def __init__(self, stream: Any) -> None:
+        super().__init__(stream)
+        self._explicit_key_nodes_by_mapping: dict[int, set[int]] = {}
+
+    def construct_document(self, node: Node) -> Any:
+        _remember_explicit_key_nodes(self, node)
+        return super().construct_document(node)
+
+
+def _remember_explicit_key_nodes(loader: _UniqueKeyLoader, node: Node) -> None:
+    tracked = loader._explicit_key_nodes_by_mapping
+
+    def remember(current: Node) -> None:
+        if isinstance(current, MappingNode):
+            marker = id(current)
+            if marker in tracked:
+                return
+            tracked[marker] = {
+                id(key_node)
+                for key_node, _ in current.value
+                if key_node.tag != "tag:yaml.org,2002:merge"
+            }
+            for key_node, value_node in current.value:
+                remember(key_node)
+                remember(value_node)
+        elif isinstance(current, SequenceNode):
+            for child in current.value:
+                remember(child)
+
+    remember(node)
 
 
 def _construct_unique_mapping(
@@ -41,11 +70,7 @@ def _construct_unique_mapping(
     node: MappingNode,
     deep: bool = False,
 ) -> dict:
-    explicit_key_nodes = {
-        id(key_node)
-        for key_node, _ in node.value
-        if key_node.tag != "tag:yaml.org,2002:merge"
-    }
+    explicit_key_nodes = loader._explicit_key_nodes_by_mapping[id(node)]
     loader.flatten_mapping(node)
     mapping = {}
     explicit_keys = set()
