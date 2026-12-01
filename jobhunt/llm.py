@@ -261,11 +261,12 @@ def _assessment(result: dict, job: Job, profile: dict, jd_chars: int | None = No
             if field not in profile or not _profile_supports(profile[field], candidate):
                 raise ValueError("candidate evidence does not occur in the named profile field")
         elif not candidate and verdict in {"meets", "gap"}:
-            raise ValueError("a met requirement or proven gap needs candidate evidence")
+            # Empty citations cannot support either a positive or negative claim.
+            verdict = "unknown"
         # Legacy citations name the profile field outright, so there is nothing
-        # to salvage: reject and let the job retry. The fact-id path above has
-        # already stripped the offending facts and downgraded the verdict.
-        if (not referenced and "years_experience" in field.split(", ")
+        # to salvage when a claim still relies on work experience for a degree.
+        if (not referenced and verdict in {"meets", "gap"}
+                and "years_experience" in field.split(", ")
                 and EDUCATION_REQUIREMENT.search(requirement)):
             raise ValueError("university education cannot be compared to work experience")
         if verdict == "gap" and field not in {"education", "years_experience", "availability", "work_authorization"}:
@@ -382,10 +383,10 @@ def screen(jobs: list[Job], profile: dict, batch_size: int = 8, jd_chars: int = 
                             f"CANDIDATE FACTS:\n{json.dumps(_profile_facts(profile), ensure_ascii=False)}\n\n"
                             f"RETRY ONE INVALID ASSESSMENT. The prior response failed validation: "
                             f"{type(retry_error).__name__}: {retry_error}\n"
-                            "Use only requirement_id values listed for this job and candidate_fact_ids "
-                            "that exactly match CANDIDATE FACTS. If a candidate fact is unknown, use an "
-                            "empty candidate_fact_ids list and verdict 'unknown'. Do not omit any numbered "
-                            "requirement.\n\n"
+                            "For this retry, use the exact requirement text in a 'requirement' field and "
+                            "omit 'requirement_id'. Copy candidate_fact_ids only from CANDIDATE FACTS. "
+                            "If a candidate fact is unknown, use an empty candidate_fact_ids list and "
+                            "verdict 'unknown'. Do not omit any requirement.\n\n"
                             f"JOBS:\n{json.dumps(retry_payload, ensure_ascii=False)}",
                             SCREEN_MAX_TOKENS,
                             json_mode=True,

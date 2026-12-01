@@ -206,40 +206,28 @@ def test_a_provider_error_does_not_abort_screening():
     assert jobs[3].score == 8.0
 
 
-def test_invalid_evidence_is_retried_once_with_fact_ids():
+def test_missing_candidate_evidence_is_downgraded_to_unknown():
     jobs = make_jobs(1, desc="Requirements\nGo and Kubernetes required")
-    invalid = [{
+    reply = [{
         "job_id": jobs[0].job_id,
         "score": 9,
-        "reason": "invalid batch result",
+        "reason": "candidate evidence not supplied",
         "eligibility": "eligible",
         "evidence": [{
-            "requirement": "Go and Kubernetes required",
+            "requirement_id": 0,
             "candidate_fact_ids": [],
             "verdict": "meets",
         }],
     }]
-    valid = [{
-        "job_id": jobs[0].job_id,
-        "score": 9,
-        "reason": "strong fit",
-        "eligibility": "eligible",
-        "evidence": [{
-            "requirement": "Go and Kubernetes required",
-            "candidate_fact_ids": ["core_skills:0", "core_skills:1"],
-            "verdict": "meets",
-        }],
-    }]
-    stub = StubProvider([json.dumps(invalid), json.dumps(valid)])
+    stub = StubProvider([json.dumps(reply)])
 
     llm.screen(jobs, PROFILE, provider=stub, model="m", require_evidence=True)
 
-    assert jobs[0].score == 9.0
-    assert jobs[0].reason == "strong fit"
-    assert jobs[0].assessment["evidence"][0]["candidate_evidence"] == "Go | Kubernetes"
-    assert len(stub.calls) == 2
-    assert "prior response failed validation" in stub.calls[1]["user"]
-    assert "a met requirement or proven gap needs candidate evidence" in stub.calls[1]["user"]
+    assert jobs[0].score == 7.0
+    assert jobs[0].assessment["eligibility"] == "uncertain"
+    assert jobs[0].assessment["evidence"][0]["verdict"] == "unknown"
+    assert jobs[0].assessment["evidence"][0]["candidate_evidence"] == ""
+    assert len(stub.calls) == 1
 
 
 def test_invalid_requirement_reference_retry_includes_validation_failure():
@@ -257,7 +245,7 @@ def test_invalid_requirement_reference_retry_includes_validation_failure():
         "reason": "strong fit",
         "eligibility": "eligible",
         "evidence": [{
-            "requirement_id": 0,
+            "requirement": "Go and Kubernetes required",
             "candidate_fact_ids": ["core_skills:0", "core_skills:1"],
             "verdict": "meets",
         }],
@@ -268,7 +256,9 @@ def test_invalid_requirement_reference_retry_includes_validation_failure():
 
     assert jobs[0].score == 9
     assert "ValueError: unknown requirement reference" in stub.calls[1]["user"]
-    assert '"id": 0' in stub.calls[1]["user"]
+    assert "exact requirement text" in stub.calls[1]["user"]
+    assert "omit 'requirement_id'" in stub.calls[1]["user"]
+    assert jobs[0].assessment["evidence"][0]["requirement"] == "Go and Kubernetes required"
 
 
 # ----------------------------------------------------------------- draft ---
