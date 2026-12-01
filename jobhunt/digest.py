@@ -225,10 +225,12 @@ def _card(j: Job) -> str:
 
 def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
           screened: int | None = None, passed_filters: int | None = None,
-          source_counts: dict | None = None) -> tuple[str, str]:
+          source_counts: dict | None = None,
+          screening_failures: int = 0) -> tuple[str, str]:
     today = datetime.now(timezone.utc).strftime("%d %b %Y")
     outage = has_http_failure(source_counts)
-    subject = (f"Search incomplete — {today}" if outage else
+    screening_incomplete = screening_failures > 0
+    subject = (f"Search incomplete — {today}" if outage or screening_incomplete else
                f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} worth your time — {today}"
                if jobs else f"No new matches today — {today}")
 
@@ -248,14 +250,33 @@ def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
                 "Search incomplete: source failures may have hidden postings.</div>"
                 + body
             )
+        if screening_incomplete:
+            body = (
+                f'<div style="background:{CARD};border:1px solid #d29922;border-radius:12px;'
+                f'padding:12px;color:#d29922;margin-bottom:12px;">'
+                f"Screening incomplete: {screening_failures} posting(s) could not be validated. "
+                "They remain eligible for retry.</div>"
+                + body
+            )
     else:
-        empty_message = (
-            "Search incomplete: one or more sources failed. "
-            "The absence of matches may not reflect available postings."
-            if outage else
-            f"Scanned {scanned} postings, no new matches in this run. Review your filters or use a refresh "
-            "to reconsider previously reviewed jobs."
-        )
+        incomplete_messages = []
+        if outage:
+            incomplete_messages.append(
+                "Search incomplete: one or more sources failed. "
+                "The absence of matches may not reflect available postings."
+            )
+        if screening_incomplete:
+            incomplete_messages.append(
+                f"Screening incomplete: {screening_failures} posting(s) could not be validated "
+                "and remain eligible for retry."
+            )
+        if incomplete_messages:
+            empty_message = " ".join(incomplete_messages)
+        else:
+            empty_message = (
+                f"Scanned {scanned} postings, no new matches in this run. Review your filters or use a refresh "
+                "to reconsider previously reviewed jobs."
+            )
         empty_source_html = (
             f'<div style="margin-top:12px;padding-top:12px;border-top:1px solid {LINE};'
             f'font-size:13px;">{source_lines_html}</div>'

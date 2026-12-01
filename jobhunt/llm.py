@@ -380,8 +380,12 @@ def screen(jobs: list[Job], profile: dict, batch_size: int = 8, jd_chars: int = 
                             f"EVALUATION DATE (UTC): {datetime.now(timezone.utc).date().isoformat()}\n"
                             f"CANDIDATE PROFILE:\n{profile_blob}\n\n"
                             f"CANDIDATE FACTS:\n{json.dumps(_profile_facts(profile), ensure_ascii=False)}\n\n"
-                            f"RETRY ONE INVALID ASSESSMENT. Return a complete evidence assessment for "
-                            f"the job below. Do not omit any numbered requirement.\n\n"
+                            f"RETRY ONE INVALID ASSESSMENT. The prior response failed validation: "
+                            f"{type(retry_error).__name__}: {retry_error}\n"
+                            "Use only requirement_id values listed for this job and candidate_fact_ids "
+                            "that exactly match CANDIDATE FACTS. If a candidate fact is unknown, use an "
+                            "empty candidate_fact_ids list and verdict 'unknown'. Do not omit any numbered "
+                            "requirement.\n\n"
                             f"JOBS:\n{json.dumps(retry_payload, ensure_ascii=False)}",
                             SCREEN_MAX_TOKENS,
                             json_mode=True,

@@ -164,6 +164,9 @@ only when included in a saved preview or a successfully emailed digest; only
 those actually emailed get the `emailed` flag. Failed screening and matches
 beyond `max_per_digest` remain eligible for a later run. Failed email delivery
 returns a nonzero exit code and leaves the shortlist eligible for retry.
+If any candidate cannot be scored or its evidence fails validation, the digest
+is marked incomplete and the run exits nonzero; those candidates remain
+eligible for retry.
 When drafting is enabled, matches with failed kits also remain eligible; only
 completed kits enter the digest. If every kit fails, the command returns a
 nonzero exit code and leaves the previous digest in place.

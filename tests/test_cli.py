@@ -459,15 +459,35 @@ def test_failed_screening_is_retried_even_when_other_batches_succeed(pipeline, t
     run, provider, mail = pipeline
     provider.failed_ids.add("test:acme:0")
     status, recorded = run(count=2, score_threshold=threshold)
-    assert status == 0
+    assert status == 1
     assert set(recorded) == {"test:acme:1"}
     assert "test:acme:0" not in mail.call_args.args[1]
+    subject, body = mail.call_args.args
+    assert subject.startswith("Search incomplete")
+    assert "Screening incomplete: 1 posting(s) could not be validated" in body
+    assert "test:acme:0" not in recorded
 
     provider.failed_ids.clear()
     status, recorded = run(count=2, score_threshold=threshold)
     assert status == 0
     assert set(recorded) == {"test:acme:0", "test:acme:1"}
     assert "test:acme:0" in mail.call_args.args[1]
+
+
+def test_partial_screening_with_no_matches_sends_incomplete_digest(pipeline):
+    run, provider, mail = pipeline
+    provider.failed_ids.add("test:acme:0")
+    provider.scores["test:acme:1"] = 3
+
+    status, recorded = run(count=2)
+
+    assert status == 1
+    assert set(recorded) == {"test:acme:1"}
+    subject, body = mail.call_args.args
+    assert subject.startswith("Search incomplete")
+    assert "Screening incomplete: 1 posting(s) could not be validated" in body
+    assert "No new matches today" not in subject
+    assert "test:acme:0" not in recorded
 
 
 def test_all_screening_failures_leave_every_job_eligible(pipeline):

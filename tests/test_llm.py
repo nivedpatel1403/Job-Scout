@@ -238,6 +238,37 @@ def test_invalid_evidence_is_retried_once_with_fact_ids():
     assert jobs[0].reason == "strong fit"
     assert jobs[0].assessment["evidence"][0]["candidate_evidence"] == "Go | Kubernetes"
     assert len(stub.calls) == 2
+    assert "prior response failed validation" in stub.calls[1]["user"]
+    assert "a met requirement or proven gap needs candidate evidence" in stub.calls[1]["user"]
+
+
+def test_invalid_requirement_reference_retry_includes_validation_failure():
+    jobs = make_jobs(1, desc="Requirements\nGo and Kubernetes required")
+    invalid = [{
+        "job_id": jobs[0].job_id,
+        "score": 9,
+        "reason": "invalid requirement id",
+        "eligibility": "uncertain",
+        "evidence": [{"requirement_id": 9, "candidate_fact_ids": [], "verdict": "unknown"}],
+    }]
+    valid = [{
+        "job_id": jobs[0].job_id,
+        "score": 9,
+        "reason": "strong fit",
+        "eligibility": "eligible",
+        "evidence": [{
+            "requirement_id": 0,
+            "candidate_fact_ids": ["core_skills:0", "core_skills:1"],
+            "verdict": "meets",
+        }],
+    }]
+    stub = StubProvider([json.dumps(invalid), json.dumps(valid)])
+
+    llm.screen(jobs, PROFILE, provider=stub, model="m", require_evidence=True)
+
+    assert jobs[0].score == 9
+    assert "ValueError: unknown requirement reference" in stub.calls[1]["user"]
+    assert '"id": 0' in stub.calls[1]["user"]
 
 
 # ----------------------------------------------------------------- draft ---

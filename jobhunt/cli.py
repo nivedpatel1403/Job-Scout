@@ -429,6 +429,11 @@ def cmd_run(args) -> int:
               "  evidence the validator rejected — the warning names the job.")
         return 1
 
+    screening_failures = sum(j.score is None for j in jobs)
+    if screening_failures:
+        print(f"\n! screening incomplete: {screening_failures} posting(s) could not be scored; "
+              "they remain eligible for retry.")
+
     threshold = float(cfg.get("score_threshold", 7.0))
     top_n = int(cfg.get("max_per_digest", 5))
     shortlist = sorted([j for j in jobs if j.score is not None and j.score >= threshold],
@@ -467,7 +472,8 @@ def cmd_run(args) -> int:
     subject, doc = digest_mod.build(shortlist, scanned, candidates, store.stats(),
                                    screened=sum(j.score is not None for j in jobs),
                                    passed_filters=passed_filters,
-                                   source_counts=source_counts)
+                                   source_counts=source_counts,
+                                   screening_failures=screening_failures)
     path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
     print(f"  wrote {path}")
 
@@ -484,7 +490,7 @@ def cmd_run(args) -> int:
           f"-> {candidates} new -> {len(shortlist)} in digest")
     print(f"subject: {subject}")
     print(f"tracker: {store.stats()}  ({csv_path})")
-    return 1 if source_failure or (args.send and not sent) else 0
+    return 1 if source_failure or screening_failures or (args.send and not sent) else 0
 
 
 # ------------------------------------------------------------------- misc --
