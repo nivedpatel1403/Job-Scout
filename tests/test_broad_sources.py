@@ -365,6 +365,25 @@ def test_ats_fetch_validates_response_envelope(body, expected_warnings):
     assert warnings == expected_warnings
 
 
+def test_ats_fetch_retries_read_timeout_then_succeeds(monkeypatch):
+    session = Mock()
+    session.get.side_effect = [
+        requests.ReadTimeout("temporarily stalled"),
+        _mk_response(200, {"jobs": []}),
+    ]
+    sleep = Mock()
+    monkeypatch.setattr(fetch.time, "sleep", sleep)
+    warnings = []
+
+    assert fetch_board(
+        "greenhouse", "acme", session=session, warnings=warnings,
+    ) == []
+
+    assert session.get.call_count == 2
+    sleep.assert_called_once_with(1)
+    assert warnings == []
+
+
 def test_parse_himalayas():
     body = {
         "jobs": [
@@ -870,9 +889,9 @@ def test_partial_results_with_transport_warning_mark_digest_incomplete():
 
 
 def test_fetch_configured_http_warning_triggers_digest_outage_status(monkeypatch):
-    monkeypatch.setattr(
-        fetch.requests, "get", Mock(return_value=_mk_response(503, {})),
-    )
+    get = Mock(return_value=_mk_response(503, {}))
+    monkeypatch.setattr(fetch.requests, "get", get)
+    monkeypatch.setattr(fetch.time, "sleep", Mock())
 
     jobs, counts = fetch_configured(
         {"sources": {"use_companies_file": True}},
@@ -881,6 +900,7 @@ def test_fetch_configured_http_warning_triggers_digest_outage_status(monkeypatch
 
     assert jobs == []
     assert counts["warnings"] == ["greenhouse/acme -> HTTP 503"]
+    assert get.call_count == fetch.GET_RETRY_ATTEMPTS
     assert digest.has_http_failure(counts)
     subject, _ = digest.build([], 0, 0, {}, source_counts=counts)
     assert subject.startswith("Search incomplete")

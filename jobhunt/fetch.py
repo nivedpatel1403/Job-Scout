@@ -16,6 +16,8 @@ import requests
 
 UA = {"User-Agent": "jobhunt/1.0 (personal job search agent)"}
 TIMEOUT = 20
+GET_RETRY_ATTEMPTS = 3
+RETRYABLE_GET_STATUSES = {500, 502, 503, 504}
 
 _TAG = re.compile(r"<[^>]+>")
 _WS = re.compile(r"[ \t\r\f\v]+")
@@ -358,6 +360,27 @@ def _format_salary(
         return f"{sym}{int(lo):,} - {sym}{int(hi):,}{unit}"
     val = lo if lo is not None else hi
     return f"{sym}{int(val):,}{unit}"
+
+
+def _get_ats_board_with_retry(session: Any, url: str, label: str) -> requests.Response:
+    for attempt in range(1, GET_RETRY_ATTEMPTS + 1):
+        try:
+            response = session.get(url, headers=UA, timeout=TIMEOUT)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            if attempt == GET_RETRY_ATTEMPTS:
+                raise
+            reason = type(e).__name__
+        else:
+            if response.status_code not in RETRYABLE_GET_STATUSES or attempt == GET_RETRY_ATTEMPTS:
+                return response
+            reason = f"HTTP {response.status_code}"
+            response.close()
+
+        delay = 2 ** (attempt - 1)
+        print(f"  ! {label} {reason}; retrying in {delay}s "
+              f"({attempt}/{GET_RETRY_ATTEMPTS - 1})")
+        time.sleep(delay)
+    raise RuntimeError(f"{label} request exhausted retries")
 
 
 def _warn(msg: str, warnings: list[str] | None) -> None:
@@ -929,7 +952,9 @@ def fetch_board(ats: str, slug: str, company: str | None = None,
     if ats == "smartrecruiters":
         return _fetch_smartrecruiters_board(slug, company, sess, warnings)
     try:
-        r = sess.get(url_tpl.format(slug=slug), headers=UA, timeout=TIMEOUT)
+        r = _get_ats_board_with_retry(
+            sess, url_tpl.format(slug=slug), f"{ats}/{slug}",
+        )
         try:
             if r.status_code != 200:
                 _warn(f"{ats}/{slug} -> HTTP {r.status_code}", warnings)

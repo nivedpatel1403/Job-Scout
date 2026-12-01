@@ -68,9 +68,12 @@ careers board:
 | `jobs.ashbyhq.com/ramp` | `ashby` | `ramp` |
 
 The shipped list is **examples** — verify each before trusting the output.
-Companies migrate between ATS vendors and slugs go dead. A dead slug prints an
-HTTP status and returns nothing; it never kills the run. Watch the per-board
-counts on stdout: a board reporting 0 every day is a slug that needs fixing.
+Companies migrate between ATS vendors and slugs go dead. A failed board is
+isolated so other sources continue; temporary network errors and server errors
+are retried. Persistent source failures appear in the digest and make the
+command exit nonzero so a partial search is not mistaken for a complete one.
+Watch the per-board counts on stdout: a board reporting 0 every day is a slug
+that needs fixing.
 
 Start with 10–15 companies. A list of 200 is mostly noise.
 

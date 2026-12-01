@@ -262,8 +262,10 @@ tool can't read it — that's fine, move on.
 
 Start with **10–15 companies you would actually join**. A list of 200 is noise.
 
-A dead slug prints `HTTP 404` and the run continues, so a wrong entry never
-breaks anything. But watch the job counts printed per board — a board reporting
+A dead slug is isolated so other boards can still be searched. Temporary
+network errors and server errors are retried; persistent source failures are
+shown in the digest and make the run exit nonzero rather than report a partial
+search as complete. Watch the job counts printed per board — a board reporting
 nothing every day is a slug you need to fix.
 
 > **No LinkedIn or Naukri.** Neither has a public API, and scraping them
