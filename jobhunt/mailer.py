@@ -50,7 +50,14 @@ def send(subject: str, html_body: str) -> None:
             break
 
     try:
-        connection.send_message(msg)
+        refused = connection.send_message(msg)
+        # smtplib returns a non-empty dict for recipients rejected by the
+        # server instead of raising. Treat that as a failed delivery so the
+        # caller leaves the digest eligible for retry.
+        if isinstance(refused, dict) and refused:
+            raise RuntimeError(
+                f"SMTP server refused {len(refused)} recipient(s)"
+            )
     finally:
         connection.close()
-    print(f"  mailed -> {to_addr}")
+    print("  SMTP server accepted the digest for delivery")
