@@ -1,5 +1,7 @@
 # Prompt for Claude Code (VS Code)
 
+> **Note:** This file is the original build prompt used to bootstrap the project. Many features (expanded ATS/feed sources, evidence-validated screening, compensation & recognized-company gates, 3-tier deduplication, `--internship`/`--refresh`, and CI) were added afterward. For current documentation, see [README.md](README.md) and [SETUP.md](SETUP.md).
+
 Paste everything below the line into Claude Code. If you unzipped
 `jobhunt-starter.zip` into the folder first, it will pick up the existing
 code and continue from there instead of starting over.

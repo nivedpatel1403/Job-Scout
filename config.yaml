@@ -93,7 +93,7 @@ tracker_csv: out/tracker.csv
 
 # --- sources ----------------------------------------------------------------
 sources:
-  use_companies_file: true   # keep scanning all 98 ATS boards
+  use_companies_file: true   # scan Greenhouse, Lever, and Ashby boards in companies.yaml (96 boards)
 
   # No-key public feeds
   feeds:
