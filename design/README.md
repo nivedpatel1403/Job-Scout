@@ -4,9 +4,9 @@
 
 ## Core Design Rules
 
-- **Dark theme, lime accent:** Deep Olive Charcoal background (`#0C130E` / `#101912`), Tactile Dark Moss cards (`#141F17`), Muted Green-Grey borders (`#243328`), and Bright Muted Lime (`#B5E853`) for primary CTAs and active states.
-- **Touch of neomorphism & glassmorphism:** Subtle soft inner/outer shadows on cards and controls (`shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_8px_24px_rgba(0,0,0,0.35)]`) paired with translucent dark-glass panels (`backdrop-blur-md bg-[#141F17]/80`) for overlays, drawers, and sticky headers.
-- **One consistent sidebar:** Single fixed left sidebar across all main dashboard routes (`Dashboard`, `Jobs Feed`, `Application Tracker`, `Pipeline Runs`, `Profile & Resume`, `Settings`) with live system status indicators at the bottom.
+- **Dark theme default + Light theme toggle:** Primary theme is Deep Olive Charcoal (`#0B120D`) with Bright Muted Lime (`#B5E853`) accent. A `Theme: Dark / Light` segmented toggle sits in the sidebar above `SYSTEM STATUS` and persists only the UI preference (`dark` | `light`). The Light palette (`#EEF2EA` canvas, frosted white cards, `#2F6B12` high-contrast green text, `#A9E041` lime pills) is derived from `DESIGNREF.png` and `design/light/*.png`.
+- **Glassmorphism & neomorphism:** Ambient radial olive/lime background glow (`.app-ambient-bg`) refracts through translucent blurred cards (`.neo-card` with `backdrop-filter: blur(16px)` and dual-edge specular highlights) and overlays (`.glass-panel`). Form controls (`input`, `textarea`, `select`) use inset neomorphic wells, and buttons use raised bevels that press inward on `:active`.
+- **One consistent sidebar:** Single fixed left sidebar across all main dashboard routes (`Dashboard`, `Jobs Feed`, `Application Tracker`, `Pipeline Runs`, `Profile & Resume`, `Settings`) with the `Theme: Dark / Light` toggle and live system status indicators at the bottom.
 - **Where screens differ, follow `DESIGNREF.png`:** `DESIGNREF.png` is the source of truth for colour swatches, typography scale, buttons, score badges, requirement labels, and card styling.
 - **Label statuses with text, not colour alone:** Every score badge, eligibility tag, and requirement state (`MET`, `PARTIAL`, `MISSING`, `UNKNOWN`, `High Fit`, `Mid Fit`, `Low Fit`) must include explicit text labels alongside colour.
 - **Keep text contrast readable:** Use high-contrast off-white text (`#F8FAFC`, `#E2E8F0`, `#CBD5E1`) on dark surfaces and muted slate (`#94A3B8`) only for secondary metadata.

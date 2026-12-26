@@ -98,12 +98,23 @@ jobs:
           fi
           python -m jobhunt run $flags
 
-      - name: Upload digest
-        if: always()
+      - name: Encrypt store for CI sync
+        if: always() && hashFiles('seen.json') != ''
+        env:
+          SYNC_ENCRYPTION_KEY: ${{ secrets.SYNC_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$SYNC_ENCRYPTION_KEY" ]; then
+            echo "::notice::SYNC_ENCRYPTION_KEY secret not set; skipping encrypted store upload on public repo"
+            exit 0
+          fi
+          python -m jobhunt.sync_crypto encrypt seen.json seen.json.enc
+
+      - name: Upload encrypted store
+        if: always() && hashFiles('seen.json.enc') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: digest-${{ github.run_number }}
-          path: out/
+          name: store-${{ github.run_number }}
+          path: seen.json.enc
           retention-days: 14
           if-no-files-found: ignore
 

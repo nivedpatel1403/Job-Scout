@@ -1,79 +1,37 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
-import { PlaceholderPage } from "./pages/PlaceholderPage";
+import { ThemeProvider } from "./components/ThemeContext";
+import { ToastProvider } from "./components/ToastContext";
+import { DashboardPage } from "./pages/DashboardPage";
+import { JobsPage } from "./pages/JobsPage";
+import { JobDetailPage } from "./pages/JobDetailPage";
+import { TrackerPage } from "./pages/TrackerPage";
+import { RunsPage } from "./pages/RunsPage";
+import { ProfilePage } from "./pages/ProfilePage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { SetupPage } from "./pages/SetupPage";
 
 export function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route element={<Layout />}>
-          <Route
-            path="/"
-            element={
-              <PlaceholderPage
-                title="Dashboard Overview"
-                subtitle="Funnel metrics, top matches, and pipeline activity"
-              />
-            }
-          />
-          <Route
-            path="/jobs"
-            element={
-              <PlaceholderPage
-                title="Jobs Feed"
-                subtitle="Searchable jobs list, requirement evidence matrix, and application kit"
-              />
-            }
-          />
-          <Route
-            path="/tracker"
-            element={
-              <PlaceholderPage
-                title="Application Tracker"
-                subtitle="Track saved, applied, interview, offer, and rejected applications"
-              />
-            }
-          />
-          <Route
-            path="/runs"
-            element={
-              <PlaceholderPage
-                title="Pipeline Runs"
-                subtitle="Trigger jobhunt runs and inspect live streaming logs"
-              />
-            }
-          />
-          <Route
-            path="/profile"
-            element={
-              <PlaceholderPage
-                title="Profile & Resume"
-                subtitle="Manage candidate profile.json and resume parsing"
-              />
-            }
-          />
-          <Route
-            path="/settings"
-            element={
-              <PlaceholderPage
-                title="Settings & Configuration"
-                subtitle="Filters, ATS company boards, and provider status"
-              />
-            }
-          />
-          <Route
-            path="/setup"
-            element={
-              <PlaceholderPage
-                title="Setup Wizard"
-                subtitle="First-time onboarding for AI provider, resume, preferences, and SMTP"
-              />
-            }
-          />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <ThemeProvider>
+      <ToastProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route path="/" element={<DashboardPage />} />
+              <Route path="/jobs" element={<JobsPage />} />
+              <Route path="/jobs/:id" element={<JobDetailPage />} />
+              <Route path="/tracker" element={<TrackerPage />} />
+              <Route path="/runs" element={<RunsPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+            <Route path="/setup" element={<SetupPage />} />
+          </Routes>
+        </BrowserRouter>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
 

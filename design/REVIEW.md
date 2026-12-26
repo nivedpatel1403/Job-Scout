@@ -1,0 +1,18 @@
+# Job Scout Frontend — Visual & Quality Review Log
+
+Each screen is built against `design/DESIGNREF.png`, `design/README.md`, and the approved plan, then verified at `1440x900` via `playwright-cli` (max 3 fix rounds), `npm run build`, `npm test`, and `.venv\Scripts\python.exe -m pytest tests -q`.
+
+| Screen | Route | Design Image | Final Screenshot | Status | Remaining Differences / Notes |
+|---|---|---|---|---|---|
+| 01 Dashboard | `/` | `design/01-dashboard.png` | `design/screenshots/01-dashboard.png` | **Pass** | Dark-only sidebar (theme toggle removed per decision); `Mock Mode ON` default; `Sync from CI` + `Last synced` restored; `Send Digest` confirmation modal wired; Sample Data banner added. |
+| 02 Jobs Feed | `/jobs` | `design/02-jobs.png` | `design/screenshots/02-jobs.png` | **Pass** | Split-pane Feed + Requirement-by-Requirement Evidence Matrix (`MET`/`PARTIAL`/`MISSING` text+color badges) + Application Kit preview; selects first evidence-rich posting by default. |
+| 03 Application Kit | `/jobs/:id` | `design/03-application-kit.png` | `design/screenshots/03-application-kit.png` | **Pass** | Deep-link `/jobs/:id` with Breadcrumb, `Evidence Matrix` / `Application Kit` tabs, per-bullet Copy, editable Cover Note, Questions to Ask, Gaps, and inline personal Note editor. |
+| 04 Tracker | `/tracker` | `design/04-tracker.png` | `design/screenshots/04-tracker.png` | **Pass** | 5-column Kanban (`Saved`, `Applied`, `Interview`, `Offer`, `Rejected`), inline note editing, stage switcher, `+ Add Application` modal, and `Export CSV`. |
+| 05 Runs | `/runs` | `design/05-runs.png` | `design/screenshots/05-runs.png` | **Pass** | `Mock Mode` ON and `Send Digest` OFF by default; confirmation modal when `--send` is toggled; drop funnel counters; console log; newly scored matches grid; `Configure Schedules` info modal. |
+| 06 Profile | `/profile` | `design/06-profile.png` | `design/screenshots/06-profile.png` | **Pass** | Supports `.pdf, .txt, .md` (`.docx` omitted per backend); structured `profile.json` fields, skill chips, notable projects editor, Discard/Save bar. |
+| 07 Settings | `/settings` | `design/07-settings.png` | `design/screenshots/07-settings.png` | **Pass** | 4-tab Settings (`Filters & Criteria`, `Company Boards & Feeds`, `AI & Provider Status`, `System & SMTP`), 6 ATS types + 3 feeds, INR pay floors, no secret keys exposed, `Reset to Defaults` confirmation modal. |
+| 08 Setup AI | `/setup?step=1` | `design/08-setup-ai.png` | `design/screenshots/08-setup-ai.png` | **Pass** | Standalone 5-step wizard without sidebar; real `jobhunt` model defaults (`gemini-3.5-flash-lite` / `gemini-3.6-flash`); API key never saved to `localStorage`. |
+| 09 Setup Resume | `/setup?step=2` | `design/09-setup-resume.png` | `design/screenshots/09-setup-resume.png` | **Pass** | `.pdf, .txt, .md` upload + Sample Data extracted profile preview. |
+| 10 Setup Preferences | `/setup?step=3` | `design/10-setup-preferences.png` | `design/screenshots/10-setup-preferences.png` | **Pass** | Clean INR `min_annual` (`350000`) & `min_stipend` (`20000`), location chips, Internship/Full-Time switches, accurate `score_threshold` copy. |
+| 11 Setup Email | `/setup?step=4` | *(follows 08–10)* | `design/screenshots/11-setup-email.png` | **Pass** | Built from `08`–`10` + `DESIGNREF.png`; optional STARTTLS SMTP form, App Password never persisted in browser, `Send Test Email` + `Skip Email Setup`. |
+| 12 Setup First Run | `/setup?step=5` | *(follows 08–10)* | `design/screenshots/12-setup-first-run.png` | **Pass** | Built from `08`–`10` + `05-runs.png`; readiness summary, `Run Smoke Test (--mock)` & `Run Live Scout (--limit 5)`, streaming console, `Open Dashboard`. |

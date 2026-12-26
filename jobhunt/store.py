@@ -97,18 +97,85 @@ class Store:
                 "first_seen": now,
                 "applied": False,
                 "applied_on": None,
+                "status": "new",
+                "notes": "",
             })
+            has_draft = isinstance(j.draft, dict) and any(bool(v) for v in j.draft.values())
             row.update({
+                "ats": j.ats or row.get("ats"),
                 "company": j.company,
                 "title": j.title,
                 "location": j.location,
                 "url": j.url,
+                "salary": j.salary or row.get("salary"),
+                "posted_at": j.posted_at or row.get("posted_at"),
+                "employment_type": j.employment_type or row.get("employment_type"),
                 "score": j.score,
                 "reason": j.reason,
                 "assessment": j.assessment,
+                "draft": dict(j.draft) if has_draft else row.get("draft", {}),
                 "emailed": bool(row.get("emailed")) or emailed,
+                "status": row.get("status") or ("applied" if row.get("applied") else "new"),
+                "notes": row.get("notes", ""),
             })
         self.save()
+
+    def merge_ci(self, remote_data: dict[str, dict]) -> dict[str, int]:
+        """Merge remote CI seen.json records without overwriting user status/applied/notes."""
+        added = 0
+        updated = 0
+        unchanged = 0
+        sync_fields = (
+            "ats",
+            "company",
+            "title",
+            "location",
+            "url",
+            "salary",
+            "posted_at",
+            "employment_type",
+            "score",
+            "reason",
+            "assessment",
+            "draft",
+        )
+        for jid, remote in remote_data.items():
+            if not isinstance(remote, dict):
+                continue
+            local = self.data.get(jid)
+            if local is None:
+                entry = dict(remote)
+                entry.setdefault("applied", False)
+                entry.setdefault("applied_on", None)
+                entry.setdefault("status", "applied" if entry.get("applied") else "new")
+                entry.setdefault("notes", "")
+                self.data[jid] = entry
+                added += 1
+                continue
+
+            changed = False
+            for field in sync_fields:
+                if field in remote and remote[field] is not None:
+                    if field == "draft" and not (isinstance(remote[field], dict) and any(remote[field].values())):
+                        continue
+                    if field == "assessment" and not remote[field]:
+                        continue
+                    if local.get(field) != remote[field]:
+                        local[field] = remote[field]
+                        changed = True
+            next_emailed = bool(local.get("emailed")) or bool(remote.get("emailed"))
+            if bool(local.get("emailed")) != next_emailed:
+                local["emailed"] = next_emailed
+                changed = True
+
+            if changed:
+                updated += 1
+            else:
+                unchanged += 1
+
+        if added > 0 or updated > 0:
+            self.save()
+        return {"added": added, "updated": updated, "unchanged": unchanged}
 
     def mark_applied(self, job_id: str) -> bool:
         if job_id not in self.data:
@@ -158,6 +225,12 @@ class Store:
                                     self.data[jid]["applied_on"] = row["applied_on"]
                             if row.get("emailed"):
                                 self.data[jid]["emailed"] = True
+                            if row.get("status") and row.get("status") != "new" and self.data[jid].get("status", "new") == "new":
+                                self.data[jid]["status"] = row["status"]
+                            if row.get("notes") and not self.data[jid].get("notes"):
+                                self.data[jid]["notes"] = row["notes"]
+                            if row.get("draft") and not self.data[jid].get("draft"):
+                                self.data[jid]["draft"] = row["draft"]
                 except StoreError:
                     pass
             descriptor, name = tempfile.mkstemp(prefix=f".{self.path.name}.", suffix=".tmp", dir=self.path.parent)

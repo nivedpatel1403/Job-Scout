@@ -1,39 +1,394 @@
 @import "tailwindcss";
 
 @theme {
-  /* DESIGNREF.png colour tokens */
-  --color-bg-base: #0c130e;
-  --color-bg-sidebar: #0f1812;
-  --color-bg-card: #141f17;
-  --color-bg-elevated: #19261d;
-  --color-border-muted: #243328;
-  --color-accent-lime: #b5e853;
-  --color-accent-lime-hover: #c6f073;
-  --color-status-green: #15803d;
+  /* Semantic tokens mapped to CSS variables so Dark & Light switch live */
+  --color-bg-base: var(--app-bg-base);
+  --color-bg-sidebar: var(--app-bg-sidebar);
+  --color-bg-card: var(--app-bg-card);
+  --color-bg-elevated: var(--app-bg-elevated);
+  --color-border-muted: var(--app-border-muted);
+  --color-accent-lime: var(--app-accent-lime);
+  --color-accent-lime-hover: var(--app-accent-lime-hover);
+  --color-status-green: #16a34a;
   --color-status-amber: #f59e0b;
   --color-status-red: #ef4444;
   --color-status-unknown: #475569;
-  --color-text-primary: #f8fafc;
-  --color-text-secondary: #cbd5e1;
-  --color-text-muted: #94a3b8;
+  --color-text-primary: var(--app-text-primary);
+  --color-text-heading: var(--app-text-heading);
+  --color-text-secondary: var(--app-text-secondary);
+  --color-text-muted: var(--app-text-muted);
+}
+
+:root,
+html.dark {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  color-scheme: dark;
+
+  /* Mirrored dark counterpart to Light theme: near-black sage + one-step-lighter cards */
+  --app-bg-base: #0d120e;
+  --app-bg-sidebar: rgba(16, 22, 17, 0.78);
+  --app-bg-card: rgba(24, 32, 26, 0.74);
+  --app-bg-elevated: rgba(31, 41, 33, 0.84);
+  --app-border-muted: rgba(162, 182, 164, 0.14);
+  --app-border-specular: rgba(255, 255, 255, 0.10);
+  --app-accent-lime: #b5e853;
+  --app-accent-lime-hover: #c5f06f;
+  --app-text-primary: #f1f5f2;
+  --app-text-heading: #e4ebe5;
+  --app-text-secondary: #cbd5cd;
+  --app-text-muted: #98a89d;
+
+  /* Gentle ambient gradient (soft mirror of Light) */
+  --app-glow-1: rgba(181, 232, 83, 0.07);
+  --app-glow-2: rgba(34, 84, 51, 0.14);
+  --app-glow-3: rgba(74, 112, 82, 0.09);
+  --app-glow-4: rgba(163, 230, 53, 0.04);
+
+  /* Cards one gentle step lighter than #0d120e, soft translucent gradient */
+  --neo-card-bg: linear-gradient(
+    155deg,
+    rgba(31, 40, 33, 0.82) 0%,
+    rgba(25, 33, 27, 0.72) 55%,
+    rgba(20, 27, 22, 0.66) 100%
+  );
+  --neo-glass-bg: linear-gradient(
+    155deg,
+    rgba(36, 46, 38, 0.88) 0%,
+    rgba(27, 35, 29, 0.78) 100%
+  );
+  --neo-sidebar-bg: linear-gradient(
+    180deg,
+    rgba(20, 27, 22, 0.84) 0%,
+    rgba(16, 22, 17, 0.76) 100%
+  );
+  --neo-btn-bg: linear-gradient(
+    180deg,
+    rgba(38, 48, 40, 0.86) 0%,
+    rgba(25, 33, 27, 0.80) 100%
+  );
+  --neo-lime-bg: linear-gradient(
+    180deg,
+    #c3f067 0%,
+    #b5e853 100%
+  );
+
+  /* Soft black below, very faint top-edge highlight — no heavy sheen or strong glow */
+  --neo-card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+    0 8px 24px rgba(0, 0, 0, 0.38);
+  --neo-glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 34px rgba(0, 0, 0, 0.44);
+  --neo-inset-shadow:
+    inset 2px 2px 5px rgba(0, 0, 0, 0.42),
+    inset -1px -1px 3px rgba(255, 255, 255, 0.03);
+  --neo-btn-raised:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 3px 10px rgba(0, 0, 0, 0.32);
+  --neo-lime-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 4px 12px rgba(0, 0, 0, 0.30);
+  --neo-input-bg: rgba(11, 16, 12, 0.72);
+  --neo-sidebar-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.05),
+    8px 0 26px rgba(0, 0, 0, 0.36);
+  --btn-sync-bg: color-mix(in oklab, var(--color-status-green) 14%, transparent);
+  --btn-sync-border: color-mix(in oklab, #84cc16 32%, transparent);
+}
+
+html.light {
+  color-scheme: light;
+
+  /* Light frosted glass palette derived from DESIGNREF.png & design/light/*.png */
+  --app-bg-base: #eaf0e5;
+  --app-bg-sidebar: rgba(247, 250, 244, 0.72);
+  --app-bg-card: rgba(255, 255, 255, 0.68);
+  --app-bg-elevated: rgba(238, 245, 233, 0.80);
+  --app-border-muted: rgba(160, 182, 152, 0.55);
+  --app-border-specular: rgba(255, 255, 255, 0.95);
+  --app-accent-lime: #b5e853;
+  --app-accent-lime-hover: #a6dc3e;
+  --app-text-primary: #0f1f14;
+  --app-text-heading: #162a1d;
+  --app-text-secondary: #334a3a;
+  --app-text-muted: #526859;
+
+  --app-glow-1: rgba(169, 224, 65, 0.28);
+  --app-glow-2: rgba(21, 128, 61, 0.18);
+  --app-glow-3: rgba(203, 233, 155, 0.42);
+  --app-glow-4: rgba(132, 204, 22, 0.14);
+
+  --neo-card-bg: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(246, 250, 242, 0.70) 55%,
+    rgba(235, 242, 230, 0.62) 100%
+  );
+  --neo-glass-bg: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(242, 247, 238, 0.76) 100%
+  );
+  --neo-sidebar-bg: linear-gradient(
+    180deg,
+    rgba(250, 252, 247, 0.82) 0%,
+    rgba(240, 246, 236, 0.74) 100%
+  );
+  --neo-btn-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.90) 0%,
+    rgba(234, 241, 229, 0.80) 100%
+  );
+  --neo-lime-bg: linear-gradient(
+    180deg,
+    #c6f06a 0%,
+    #a9e041 100%
+  );
+
+  --neo-card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 1px 0 0 rgba(255, 255, 255, 0.75),
+    -6px -6px 16px rgba(255, 255, 255, 0.85),
+    8px 12px 28px rgba(32, 54, 38, 0.12);
+  --neo-glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 16px 38px rgba(32, 54, 38, 0.15);
+  --neo-inset-shadow:
+    inset 2px 2px 5px rgba(32, 54, 38, 0.12),
+    inset -2px -2px 5px rgba(255, 255, 255, 0.88);
+  --neo-btn-raised:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    -3px -3px 8px rgba(255, 255, 255, 0.85),
+    3px 5px 12px rgba(32, 54, 38, 0.12);
+  --neo-lime-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 6px 18px rgba(101, 163, 13, 0.28);
+  --neo-input-bg: rgba(232, 240, 227, 0.74);
+  --neo-sidebar-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.85),
+    8px 0 28px rgba(32, 54, 38, 0.08);
+  --btn-sync-bg: color-mix(in oklab, var(--color-status-green) 20%, transparent);
+  --btn-sync-border: color-mix(in oklab, #84cc16 75%, transparent);
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+body {
+  background-color: var(--app-bg-base);
+  color: var(--app-text-primary);
+}
+
+.app-ambient-bg {
+  background-color: var(--app-bg-base);
+  background-image:
+    radial-gradient(ellipse 52% 42% at 86% 6%, var(--app-glow-1), transparent 62%),
+    radial-gradient(ellipse 46% 48% at 10% 58%, var(--app-glow-2), transparent 64%),
+    radial-gradient(ellipse 44% 38% at 62% 76%, var(--app-glow-3), transparent 68%),
+    radial-gradient(ellipse 36% 30% at 32% 14%, var(--app-glow-4), transparent 65%);
+  background-attachment: fixed;
+}
+
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+button,
+a,
+[role="button"],
+[role="switch"] {
+  touch-action: manipulation;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--app-accent-lime);
+  outline-offset: 2px;
+}
+
+/* Inset neomorphic wells on form controls */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+textarea,
+select {
+  background-color: var(--neo-input-bg);
+  box-shadow: var(--neo-inset-shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @layer utilities {
   .neo-card {
-    background-color: var(--color-bg-card);
-    border: 1px solid var(--color-border-muted);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.04),
-      0 8px 24px rgba(0, 0, 0, 0.35);
+    background: var(--neo-card-bg);
+    backdrop-filter: blur(22px) saturate(135%);
+    -webkit-backdrop-filter: blur(22px) saturate(135%);
+    border: 1px solid var(--app-border-muted);
+    box-shadow: var(--neo-card-shadow);
   }
 
   .glass-panel {
-    background-color: rgba(20, 31, 23, 0.78);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(36, 51, 40, 0.85);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.05),
-      0 12px 32px rgba(0, 0, 0, 0.42);
+    background: var(--neo-glass-bg);
+    backdrop-filter: blur(26px) saturate(145%);
+    -webkit-backdrop-filter: blur(26px) saturate(145%);
+    border: 1px solid var(--app-border-specular);
+    box-shadow: var(--neo-glass-shadow);
   }
+
+  .neo-sidebar {
+    background: var(--neo-sidebar-bg);
+    backdrop-filter: blur(24px) saturate(135%);
+    -webkit-backdrop-filter: blur(24px) saturate(135%);
+    box-shadow: var(--neo-sidebar-shadow);
+  }
+
+  .neo-inset {
+    background-color: var(--neo-input-bg);
+    box-shadow: var(--neo-inset-shadow);
+  }
+
+  .neo-nav-active {
+    background: linear-gradient(
+      90deg,
+      rgba(181, 232, 83, 0.14) 0%,
+      rgba(181, 232, 83, 0.05) 70%,
+      transparent 100%
+    );
+    border: 1px solid rgba(181, 232, 83, 0.22);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.04),
+      0 4px 12px rgba(0, 0, 0, 0.24);
+  }
+
+  html.light .neo-nav-active {
+    background: linear-gradient(
+      90deg,
+      rgba(169, 224, 65, 0.30) 0%,
+      rgba(169, 224, 65, 0.12) 70%,
+      transparent 100%
+    );
+    border: 1px solid rgba(101, 163, 13, 0.35);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.85),
+      0 4px 12px rgba(32, 54, 38, 0.08);
+  }
+
+  .btn-press {
+    box-shadow: var(--neo-btn-raised);
+    transition:
+      transform 140ms var(--ease-out),
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+
+  .btn-press:active:not(:disabled) {
+    transform: scale(0.98);
+    box-shadow: var(--neo-inset-shadow);
+  }
+
+  .btn-lime {
+    background: var(--neo-lime-bg);
+    box-shadow: var(--neo-lime-shadow);
+  }
+
+  .btn-sync {
+    background: var(--btn-sync-bg);
+    border-color: var(--btn-sync-border);
+  }
+}
+
+/* Readable status pill text contrast in Light mode */
+html.light .text-accent-lime {
+  color: #2f6b12;
+}
+html.light .bg-accent-lime.text-bg-base {
+  color: #0b120d;
+}
+html.light .text-emerald-300,
+html.light .text-emerald-300\/90 {
+  color: #14532d;
+}
+html.light .text-amber-300,
+html.light .text-amber-200,
+html.light .text-amber-100\/90 {
+  color: #92400e;
+}
+html.light .text-red-300 {
+  color: #991b1b;
+}
+html.light .text-slate-200 {
+  color: #334155;
+}
+
+/* Light-mode console log well (matches design/light/*.png, high contrast) */
+html.light pre,
+html.light pre.text-emerald-300\/90 {
+  background-color: #eef3ea;
+  border-color: rgba(168, 186, 158, 0.85);
+  color: #15351e;
+  box-shadow: var(--neo-inset-shadow);
+}
+
+/* Range sliders: clean inset track in both Dark & Light modes */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+html.dark input[type="range"] {
+  background: rgba(9, 15, 11, 0.82);
+  box-shadow: var(--neo-inset-shadow);
+}
+
+html.light input[type="range"] {
+  background: #d7e0d0;
+  box-shadow:
+    inset 1px 1px 3px rgba(32, 54, 38, 0.18),
+    inset -1px -1px 2px rgba(255, 255, 255, 0.85);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  width: 16px;
+  border-radius: 9999px;
+  background: #c4f15c;
+  border: 2px solid #0b160f;
+  box-shadow: 0 2px 8px rgba(181, 232, 83, 0.35);
+}
+
+html.light input[type="range"]::-webkit-slider-thumb {
+  background: #a9e041;
+  border: 2px solid #2f6b12;
+  box-shadow: 0 2px 6px rgba(32, 54, 38, 0.24);
+}
+
+input[type="range"]::-moz-range-thumb {
+  height: 16px;
+  width: 16px;
+  border-radius: 9999px;
+  background: #c4f15c;
+  border: 2px solid #0b160f;
+}
+
+html.light input[type="range"]::-moz-range-thumb {
+  background: #a9e041;
+  border: 2px solid #2f6b12;
 }
