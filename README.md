@@ -11,7 +11,7 @@ Job Scout polls public ATS APIs and no-key job feeds, filters postings before sp
 
 [Quick start](#quick-start) · [Architecture](#architecture) · [Providers & CI Sync](#providers--encrypted-ci-sync) · [Verification](#verification-and-current-limits) · [Setup Guide](SETUP.md)
 
-![Job Scout Dashboard in Light Mode showing sample pipeline funnel metrics and ranked entry-level matches](design/screenshots/dashboard-light-mirror.png)
+![Job Scout Dashboard in Light Mode showing sample pipeline funnel metrics and ranked entry-level matches](docs/images/dashboard-light.png)
 
 *The local React dashboard (`1440×900`) in Light mode rendered with offline sample data. Real local mode reads your `profile.json`, `config.yaml`, `companies.yaml`, and `seen.json` with zero secrets or profile data stored in `localStorage`.*
 
@@ -74,7 +74,7 @@ npm run dev -- --host 127.0.0.1
 
 Open [the dashboard](http://127.0.0.1:5173), [the 5-step setup wizard](http://127.0.0.1:5173/setup), or [the FastAPI health check](http://127.0.0.1:8000/api/health).
 
-![Setup Wizard Step 2 showing resume upload and extracted profile preview](design/screenshots/setup-step2-light.png)
+![Setup Wizard Step 2 showing resume upload and extracted profile preview](docs/images/setup-wizard-light.png)
 
 *First-time onboarding wizard (`/setup`): configure AI provider `.env` keys, parse your `.pdf`/`.txt`/`.md` resume into `profile.json`, tune salary/location preferences, and optionally test SMTP.*
 
@@ -98,7 +98,7 @@ flowchart TD
 
 ## Dark & Light Themes
 
-![Job Scout Dashboard in Dark Mode](design/screenshots/dashboard-dark-mirror.png)
+![Job Scout Dashboard in Dark Mode](docs/images/dashboard-dark.png)
 
 *Dark mode mirrors the Light surface hierarchy with near-black sage glassmorphism, soft raised elevation, and WCAG-readable contrast (`jobscout_theme` in `localStorage`).*
 
