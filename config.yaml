@@ -18,17 +18,18 @@ filters:
     - '\b(cyber[\s-]?security|infosec|appsec|soc|malware|threat|detection|incident response|vulnerability|penetration test(?:er|ing)?|pentest(?:er|ing)?)\b'
     - '\bsecurity\b.*\b(engineer|analyst|researcher|research|intern|trainee|apprentice|associate)\b'
     - '\b(engineer|analyst|researcher|research|intern|trainee|apprentice|associate)\b.*\bsecurity\b'
-    # Applied AI, machine learning and research internships.
-    - '\b(ai|ml|machine learning|deep learning|artificial intelligence)\b.*\b(engineer|developer|researcher|research|scientist|intern|trainee|apprentice)\b'
-    - '\b(engineer|developer|researcher|research|scientist|intern|trainee|apprentice)\b.*\b(ai|ml|machine learning|deep learning|artificial intelligence)\b'
-    - '\bdata scien(?:ce|tist)\b.*\b(intern|trainee|apprentice)\b'
+    # Applied AI, machine learning and research roles/internships.
+    - '\b(ai|ml|machine learning|deep learning|artificial intelligence)\b.*\b(engineer|developer|researcher|research|scientist|intern|trainee|apprentice|junior|jr\.?|graduate|entry[ -]level|associate)\b'
+    - '\b(engineer|developer|researcher|research|scientist|intern|trainee|apprentice|junior|jr\.?|graduate|entry[ -]level|associate)\b.*\b(ai|ml|machine learning|deep learning|artificial intelligence)\b'
+    - '\bdata scien(?:ce|tist)\b.*\b(intern|trainee|apprentice|junior|graduate|entry[ -]level)\b'
     - '\b(intern|trainee|apprentice|junior|graduate|entry[ -]level)\b.*\bdata scien(?:ce|tist)\b'
-    # Python/FastAPI, full-stack, backend and software engineering opportunities.
-    - '\bpython\b.*\b(engineer|developer|intern|trainee|apprentice)\b'
-    - '\b(engineer|developer|intern|trainee|apprentice)\b.*\bpython\b'
-    - '\b(software|backend|back-end|full[\s-]?stack|web)\b.*\b(engineer|developer|intern(?:ship)?|trainee|apprentice|associate)\b'
-    - '\b(engineer|developer|intern(?:ship)?|trainee|apprentice|associate)\b.*\b(software|backend|back-end|full[\s-]?stack|web)\b'
-    - '\bsde\b'
+    # Python/FastAPI, full-stack, backend, cloud, platform, SRE and software engineering opportunities.
+    - '\bpython\b.*\b(engineer|developer|intern|trainee|apprentice|junior|jr\.?|graduate|entry[ -]level|associate)\b'
+    - '\b(engineer|developer|intern|trainee|apprentice|junior|jr\.?|graduate|entry[ -]level|associate)\b.*\bpython\b'
+    - '\b(software|backend|back-end|full[\s-]?stack|web|cloud|platform|devops|devsecops|infrastructure|data|qa|sdet|automation|embedded)\b.*\b(engineer|developer|intern(?:ship)?|trainee|apprentice|associate)\b'
+    - '\b(engineer|developer|intern(?:ship)?|trainee|apprentice|associate)\b.*\b(software|backend|back-end|full[\s-]?stack|web|cloud|platform|devops|devsecops|infrastructure|data|qa|sdet|automation|embedded)\b'
+    - '\b(?:member of technical staff|mts|sde)\b'
+    - '\b(graduate|new[ -]?grad|campus|university|junior|jr\.?|entry[ -]level)\b.*\b(engineer|developer|sde|programmer)\b'
     # Part-time roles must still name a target technical domain.
     - '\bpart[- ]?time\b.*\b(cyber[\s-]?security|infosec|appsec|soc|malware|threat|detection|incident response|vulnerability|penetration test(?:er|ing)?|pentest(?:er|ing)?|network(?:ing)?|software|backend|back-end|full[\s-]?stack|web|python|sde|ai|ml|machine learning|deep learning|artificial intelligence)\b'
     - '\b(cyber[\s-]?security|infosec|appsec|soc|malware|threat|detection|incident response|vulnerability|penetration test(?:er|ing)?|pentest(?:er|ing)?|network(?:ing)?|software|backend|back-end|full[\s-]?stack|web|python|sde|ai|ml|machine learning|deep learning|artificial intelligence)\b.*\bpart[- ]?time\b'
@@ -58,11 +59,15 @@ filters:
   # match an allowed location above (e.g. Remote - India).
   allow_remote: true
 
-  # Drop postings older than 30 days.
-  max_age_days: 30
+  # Drop postings older than 90 days (seen.json already prevents repeats).
+  max_age_days: 90
   min_stipend: 25000
   require_min_stipend: false
   min_annual: 350000         # ₹3.5 LPA floor
+  # Unstated pay is accepted from any company in Bangalore/Bengaluru.
+  allow_unstated_locations:
+    - bangalore
+    - bengaluru
 
 # Filter override for targeted searches (compatible with jobs, apprenticeships, internships)
 internship_filters:
@@ -81,7 +86,7 @@ screen_batch_size: 3      # room to assess every requirement with source evidenc
 screen_jd_chars: 12000    # include requirements after the company introduction
 screen_require_evidence: true  # validate quoted JD/profile evidence before ranking
 draft_jd_chars: 12000     # same complete requirements context for drafting
-score_threshold: 7.0      # below this, no draft and no digest slot
+score_threshold: 6.0      # below this, no draft and no digest slot
 max_per_digest: 10        # hard cap on expensive draft calls per run
 
 # --- paths ------------------------------------------------------------------
@@ -93,7 +98,7 @@ tracker_csv: out/tracker.csv
 
 # --- sources ----------------------------------------------------------------
 sources:
-  use_companies_file: true   # scan Greenhouse, Lever, and Ashby boards in companies.yaml (95 boards)
+  use_companies_file: true   # scan Greenhouse, Lever, and Ashby boards in companies.yaml (145 boards total incl. extra_ats)
 
   # No-key public feeds
   feeds:

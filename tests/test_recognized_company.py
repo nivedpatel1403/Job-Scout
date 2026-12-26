@@ -139,6 +139,24 @@ def test_opt_in_gating_and_require_min_stipend_override():
     assert prefilter([j_rec], {"require_min_stipend": True, "recognized_companies": ["Google"]}) == []
 
 
+def test_allow_unstated_locations_keeps_matching_city_but_enforces_pay_floors():
+    blr_unknown = _mk_job(job_id="test:blr", company="LocalStartup", location="Bengaluru, India", salary=None)
+    remote_unknown = _mk_job(job_id="test:rem", company="LocalStartup", location="Remote", salary=None)
+    blr_low_pay = _mk_job(job_id="test:low", company="LocalStartup", location="Bangalore", salary="₹15,000/mo")
+    cfg = {
+        "min_stipend": 25000,
+        "min_annual": 350000,
+        "recognized_companies": ["Google"],
+        "allow_unstated_locations": ["bangalore", "bengaluru"],
+    }
+    kept = prefilter([blr_unknown, remote_unknown, blr_low_pay], cfg)
+    assert kept == [blr_unknown]
+    assert blr_unknown.salary == "Unstated"
+
+    blr_strict = _mk_job(job_id="test:strict", company="LocalStartup", location="Bengaluru, India", salary=None)
+    assert prefilter([blr_strict], {**cfg, "require_min_stipend": True}) == []
+
+
 def test_recognized_company_matching_positives_and_false_positive_guards():
     recognized_list = [
         "Google",

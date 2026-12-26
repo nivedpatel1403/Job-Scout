@@ -24,6 +24,14 @@ companies:
   - {ats: greenhouse, slug: capco,                          name: Capco}
   - {ats: ashby,      slug: netgear,                        name: NETGEAR}
   - {ats: ashby,      slug: vanta,                          name: Vanta}
+  - {ats: greenhouse, slug: armorcode,                      name: ArmorCode}
+  - {ats: greenhouse, slug: appviewx,                       name: AppViewX}
+  - {ats: greenhouse, slug: bugcrowd,                       name: Bugcrowd}
+  - {ats: greenhouse, slug: commvault,                      name: Commvault}
+  - {ats: lever,      slug: merklescience,                  name: Merkle Science}
+  - {ats: lever,      slug: saviynt,                        name: Saviynt}
+  - {ats: lever,      slug: zimperium,                      name: Zimperium}
+  - {ats: ashby,      slug: cyberhaven,                     name: Cyberhaven}
 
   # --- Infrastructure, Cloud, Systems & Developer Platforms ---
   - {ats: greenhouse, slug: datadog,                        name: Datadog}
@@ -77,6 +85,21 @@ companies:
   - {ats: greenhouse, slug: workato,                        name: Workato}
   - {ats: greenhouse, slug: zuora,                          name: Zuora}
   - {ats: greenhouse, slug: anaplan,                        name: Anaplan}
+  - {ats: greenhouse, slug: 6sense,                         name: 6sense}
+  - {ats: greenhouse, slug: airbnb,                         name: Airbnb}
+  - {ats: greenhouse, slug: agoda,                          name: Agoda}
+  - {ats: greenhouse, slug: coupang,                        name: Coupang}
+  - {ats: greenhouse, slug: highradius,                     name: HighRadius}
+  - {ats: greenhouse, slug: jfrog,                          name: JFrog}
+  - {ats: greenhouse, slug: pubmatic,                       name: PubMatic}
+  - {ats: greenhouse, slug: singlestore,                    name: SingleStore}
+  - {ats: greenhouse, slug: waymo,                          name: Waymo}
+  - {ats: ashby,      slug: atlan,                          name: Atlan}
+  - {ats: ashby,      slug: clickhouse,                     name: ClickHouse}
+  - {ats: ashby,      slug: commure,                        name: Commure}
+  - {ats: ashby,      slug: snowflake,                      name: Snowflake}
+  - {ats: ashby,      slug: tekion,                         name: Tekion}
+  - {ats: ashby,      slug: thoughtworks,                   name: Thoughtworks}
 
   # --- Indian Tech Hubs, Startups & Fintech ---
   - {ats: greenhouse, slug: inmobi,                         name: InMobi}
@@ -90,6 +113,13 @@ companies:
   - {ats: lever,      slug: meesho,                         name: Meesho}
   - {ats: lever,      slug: cred,                           name: CRED}
   - {ats: ashby,      slug: voleon,                         name: Voleon}
+  - {ats: greenhouse, slug: ethoslife,                      name: Ethos Life}
+  - {ats: greenhouse, slug: superapp,                       name: SuperApp}
+  - {ats: lever,      slug: hevodata,                       name: Hevo Data}
+  - {ats: lever,      slug: paytm,                          name: Paytm}
+  - {ats: lever,      slug: zeta,                           name: Zeta}
+  - {ats: ashby,      slug: aiprise,                        name: AiPrise}
+  - {ats: ashby,      slug: bureau,                         name: Bureau}
 
   # --- Frontier AI, LLMs & Modern Developer Tools ---
   - {ats: greenhouse, slug: anthropic,                      name: Anthropic}
@@ -115,3 +145,25 @@ companies:
   - {ats: lever,      slug: neon,                           name: Neon}
   - {ats: lever,      slug: outreach,                       name: Outreach}
   - {ats: lever,      slug: wealthfront,                    name: Wealthfront}
+  - {ats: greenhouse, slug: eudia,                          name: Eudia}
+  - {ats: greenhouse, slug: labelbox,                       name: Labelbox}
+  - {ats: greenhouse, slug: observeai,                      name: Observe.AI}
+  - {ats: greenhouse, slug: togetherai,                     name: Together AI}
+  - {ats: greenhouse, slug: truefoundry,                    name: TrueFoundry}
+  - {ats: lever,      slug: levelai,                        name: Level AI}
+  - {ats: ashby,      slug: anyscale,                       name: Anyscale}
+  - {ats: ashby,      slug: cerebras,                       name: Cerebras}
+  - {ats: ashby,      slug: elevenlabs,                     name: ElevenLabs}
+  - {ats: ashby,      slug: sarvam,                         name: Sarvam AI}
+  - {ats: ashby,      slug: signoz,                         name: SigNoz}
+  - {ats: ashby,      slug: smallest,                       name: Smallest.ai}
+
+  # --- SmartRecruiters & Recruitee (Bengaluru & India Hubs) ---
+  - {ats: smartrecruiters, slug: BoschGroup,                name: Bosch Global Software}
+  - {ats: smartrecruiters, slug: coface,                    name: Coface}
+  - {ats: smartrecruiters, slug: Eurofins,                  name: Eurofins IT}
+  - {ats: smartrecruiters, slug: freshworks,                name: Freshworks}
+  - {ats: smartrecruiters, slug: grab,                      name: Grab}
+  - {ats: smartrecruiters, slug: swiggy,                    name: Swiggy}
+  - {ats: smartrecruiters, slug: wise,                      name: Wise}
+  - {ats: recruitee,       slug: clanx,                     name: ClanX}

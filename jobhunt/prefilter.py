@@ -664,10 +664,24 @@ def _is_india_timezone_offset(value: Any) -> bool:
     return offset == 5.5
 
 
+def _matches_any_location(value: str, patterns: list[str]) -> bool:
+    return any(
+        re.search(r"(?<!\w)" + re.escape(pattern) + r"(?!\w)", value)
+        for pattern in patterns
+    )
+
+
 def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
     inc = cfg.get("include_titles") or [r"."]
     exc = cfg.get("exclude_titles") or []
     locs = [l.lower() for l in (cfg.get("locations") or [])]
+    raw_unstated_locs = cfg.get("allow_unstated_locations")
+    unstated_locs = (
+        [l.strip().lower() for l in raw_unstated_locs if isinstance(l, str) and l.strip()]
+        if isinstance(raw_unstated_locs, (list, tuple, set, frozenset))
+        else [raw_unstated_locs.strip().lower()] if isinstance(raw_unstated_locs, str) and raw_unstated_locs.strip()
+        else []
+    )
     allow_remote = bool(cfg.get("allow_remote", True))
     max_age_raw = cfg.get("max_age_days")
     try:
@@ -719,14 +733,8 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
             stats["title"] += 1
             continue
 
+        location = (j.location or "").lower().strip()
         if locs:
-            location = (j.location or "").lower().strip()
-            def matches_location(value: str) -> bool:
-                return any(
-                    re.search(r"(?<!\w)" + re.escape(l) + r"(?!\w)", value)
-                    for l in locs
-                )
-
             location_restrictions = getattr(j, "location_restrictions", ())
             timezone_restrictions = getattr(j, "timezone_restrictions", ())
             country_unrestricted = bool(location_restrictions) and all(
@@ -735,7 +743,7 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
             )
             country_allowed = (
                 not location_restrictions or country_unrestricted
-                or any(matches_location(str(part).lower()) for part in location_restrictions)
+                or any(_matches_any_location(str(part).lower(), locs) for part in location_restrictions)
             )
             timezone_allowed = True
             if timezone_restrictions:
@@ -743,7 +751,7 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
                     _is_india_timezone_offset(offset)
                     for offset in timezone_restrictions
                 )
-            local = matches_location(location)
+            local = _matches_any_location(location, locs)
             remote = any(h in location or h in title.lower() for h in REMOTE_HINTS)
             location_words = set(re.findall(r"[a-z]+", location))
             # A foreign country named alongside "remote" is still a country
@@ -789,11 +797,15 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
 
             if stipend is None and annual is None:
                 if recognized_set is not None:
-                    if not _is_recognized(j.company, recognized_set, recognized_compact_set):
+                    if _is_recognized(j.company, recognized_set, recognized_compact_set):
+                        if not j.salary or not _has_foreign_currency(j.salary):
+                            j.salary = "Unstated (Recognized Co.)"
+                    elif unstated_locs and _matches_any_location(location, unstated_locs):
+                        if not j.salary or not _has_foreign_currency(j.salary):
+                            j.salary = "Unstated"
+                    else:
                         stats["unrecognized_no_pay"] = stats.get("unrecognized_no_pay", 0) + 1
                         continue
-                    if not j.salary or not _has_foreign_currency(j.salary):
-                        j.salary = "Unstated (Recognized Co.)"
 
         kept.append(j)
 

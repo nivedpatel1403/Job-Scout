@@ -50,14 +50,14 @@
 
 ## Features
 
-1. **Multi-Source Ingestion (`jobhunt/fetch.py`)**: Polls **6 public ATS APIs** (`greenhouse`, `lever`, `ashby`, `workable`, `smartrecruiters`, `recruitee`) and **3 no-key job feeds** (`remotive`, `himalayas`, `arbeitnow`). Uses `ThreadPoolExecutor(max_workers=10)`, 3-attempt retries with exponential backoff (`1s`, `2s`) on connection/timeout/5xx failures, JSON envelope validation, SmartRecruiters pagination + detail hydration (up to 5 pages / 50 postings), and pure `parse_*` functions kept separate from HTTP. `companies.yaml` ships with **95** boards (`68` Greenhouse, `21` Ashby, `6` Lever).
-2. **Deterministic Prefiltering & Compensation Gate (`jobhunt/prefilter.py`)**: Filters before any LLM token is spent — title `include_titles`/`exclude_titles` regexes, `internship_only` checks, location & remote restrictions (including Himalayas `locationRestrictions` and `UTC+5:30` / `Asia/Kolkata` timezone offsets), `max_age_days` (`30` in `config.yaml`), INR stipend/annual salary parsing (`min_stipend: 25000`, `min_annual: 350000`, masking PPO/future conversion pay and foreign currencies), and a `recognized_companies` gate (merging `config.yaml`'s 35 companies with all employers in `companies.yaml`).
+1. **Multi-Source Ingestion (`jobhunt/fetch.py`)**: Polls **6 public ATS APIs** (`greenhouse`, `lever`, `ashby`, `workable`, `smartrecruiters`, `recruitee`) and **3 no-key job feeds** (`remotive`, `himalayas`, `arbeitnow`). Uses `ThreadPoolExecutor(max_workers=10)`, 3-attempt retries with exponential backoff (`1s`, `2s`) on connection/timeout/5xx failures, JSON envelope validation, SmartRecruiters pagination + detail hydration (up to 5 pages / 50 postings), and pure `parse_*` functions kept separate from HTTP. `companies.yaml` ships with **145** boards (`88` Greenhouse, `36` Ashby, `13` Lever, `7` SmartRecruiters, `1` Recruitee).
+2. **Deterministic Prefiltering & Compensation Gate (`jobhunt/prefilter.py`)**: Filters before any LLM token is spent — title `include_titles`/`exclude_titles` regexes, `internship_only` checks, location & remote restrictions (including Himalayas `locationRestrictions` and `UTC+5:30` / `Asia/Kolkata` timezone offsets), `max_age_days` (`90` in `config.yaml`), INR stipend/annual salary parsing (`min_stipend: 25000`, `min_annual: 350000`, masking PPO/future conversion pay and foreign currencies), `allow_unstated_locations` (`bangalore`, `bengaluru`), and a `recognized_companies` gate (merging `config.yaml`'s 35 companies with all employers in `companies.yaml`).
 3. **Three-Tier Cross-Source Deduplication (`jobhunt/prefilter.py`)**: Eliminates duplicate listings across boards and feeds by (1) exact `job_id`, (2) normalized URL (`https`, stripping `www.`, default ports, trailing `/`, `utm_*` and tracking query params while preserving SPA `#/...` routes), and (3) normalized `(company, title, location)` across distinct sources (normalizing legal suffixes and Indian city aliases such as `bengaluru` ↔ `bangalore`).
 4. **Target-Role Prioritization (`jobhunt/matching.py`)**: Orders surviving candidates before `--limit` slicing — grouping by career-level band when `seniority` is `"intern"`, ranking by `target_titles` word overlap, and interleaving one posting per company in round-robin turns so a single employer cannot exhaust a limited run.
 5. **Evidence-Validated Screening & Kit Drafting (`jobhunt/llm.py`, `jobhunt/requirements.py`, `jobhunt/providers.py`)**:
    - `extract_requirements()` extracts up to 10 requirement lines per JD (`screen_jd_chars: 12000`, `screen_batch_size: 3`).
    - `screen()` evaluates every requirement against indexed `CANDIDATE FACTS` from `profile.json`, prevents `years_experience` from satisfying degree requirements, downgrades unverified specialized terms (`OWASP`, `VAPT`, `CTF`, `bug bounty`, `LLM`, `tier-1`) to `unknown`, retries a single invalid-evidence job once, and caps `ineligible` scores at `4.0` and `uncertain` scores at `7.0`.
-   - `draft()` (`draft_jd_chars: 12000`, `score_threshold: 7.0`, `max_per_digest: 10`) generates `fit_summary`, `tailored_bullets`, `cover_note` (validated as first-person), `questions_to_ask`, and evidence-derived `gaps`.
+   - `draft()` (`draft_jd_chars: 12000`, `score_threshold: 6.0`, `max_per_digest: 10`) generates `fit_summary`, `tailored_bullets`, `cover_note` (validated as first-person), `questions_to_ask`, and evidence-derived `gaps`.
    - Swappable `Provider` backends (`anthropic`, `gemini`, `groq`, `openai-compatible` / `openai` / `openai_compatible`, `ollama`) with preflight credential checks, 3-attempt retries, and a dev-only `--scorer keyword` stub.
 6. **Inline-CSS Digest & SMTP Delivery (`jobhunt/digest.py`, `jobhunt/mailer.py`)**: Builds a dark-theme inline-CSS HTML email (`out/digest.html`) with a `Quick scan` ordered list, score badges, salary line, role/work-mode pills (`Intern`, `Apprentice`, `Trainee`, `Entry-Level`, `Part-Time`, `Bangalore`, `Remote`, `Hybrid`), board dates, eligibility status, requirement evidence, source counts/warnings, `Search incomplete` alerts when sources or screening partially fail, and safe `http`/`https` apply links. Sends via SMTP + `STARTTLS` with reconnect retry and refused-recipient checks.
 7. **File-Locked Atomic Store & CSV Export (`jobhunt/store.py`)**: Persists `seen.json` (reading UTF-8, UTF-8 BOM, and legacy `cp1252`), protects writes with OS file locks (`msvcrt` / `fcntl`), merges concurrent on-disk updates, writes via temp file + `os.fsync` + atomic `os.replace`, and exports `out/tracker.csv`.
@@ -85,15 +85,26 @@ python -m jobhunt run --mock --scorer keyword
   [mock] 12 postings from 4 boards
 
 [2/5] filtering
-  prefilter: 12 -> 0 (dropped title=8 location=1 stale=0 unrecognized_no_pay=3)
-  eligible + deduped: 12 -> 0
-  new since last run: 0
+  prefilter: 12 -> 3 (dropped title=8 location=1 stale=0)
+  eligible + deduped: 12 -> 3
+  new since last run: 3
 
-nothing new today. preview: out\digest.html
+[3/5] screening 3 jobs (keyword stub — DEV ONLY)
+  2 scored >= 6.0
+
+[4/5] drafting kits for 2
+  skipped (keyword scorer / --no-draft)
+
+[5/5] digest
+  wrote out\digest.html
   --send not passed, email skipped
+
+funnel: 12 scanned -> 3 passed filters -> 3 new -> 2 in digest
+subject: 2 jobs worth your time — 26 Dec 2026
+tracker: {'tracked': 3, 'emailed': 0, 'applied': 0}  (out\tracker.csv)
 ```
 
-The 4 mock boards (`acme-edge`, `novapay`, `quantstack`, `helioscale`) are fictional companies not listed in `recognized_companies` and without parsed INR salary strings matching `config.yaml`'s floors, so the 3 title+location matches are stopped at `unrecognized_no_pay=3` — verifying the pay/company gate end-to-end. Open `out/digest.html` to preview the rendered digest.
+With `allow_unstated_locations` (`bangalore`, `bengaluru`) enabled in `config.yaml`, the 3 Bangalore title+location matches (`acme-edge`, `novapay`, `quantstack`) pass through and `2` clear `score_threshold: 6.0` under the keyword stub — verifying the pipeline end-to-end. Open `out/digest.html` to preview the rendered digest.
 
 > `--scorer keyword` is **dev-only** for pipeline verification. Never use it to evaluate real postings.
 
@@ -162,16 +173,16 @@ jobhunt/
   store.py          File-locked atomic seen.json persistence & out/tracker.csv export
   mock.py           12 native-format fixtures across 4 mock boards
 config.yaml         Filters, internship_filters, LLM thresholds, paths, sources, recognized_companies
-companies.yaml      95 ATS boards (Greenhouse, Ashby, Lever)
+companies.yaml      145 ATS boards (Greenhouse, Ashby, Lever, SmartRecruiters, Recruitee)
 .github/workflows/  daily.yml (06:00 IST daily digest) + test.yml (offline pytest CI)
-tests/              392 zero-network tests across 11 test files
+tests/              393 zero-network tests across 11 test files
 ```
 
 ---
 
 ## Running Verification Tests
 
-Run the full **392-test** offline suite (no network, no API key required):
+Run the full **393-test** offline suite (no network, no API key required):
 
 ```bash
 python -m pytest tests -q

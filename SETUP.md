@@ -91,19 +91,28 @@ python -m jobhunt run --mock --scorer keyword
   [mock] 12 postings from 4 boards
 
 [2/5] filtering
-  prefilter: 12 -> 0 (dropped title=8 location=1 stale=0 unrecognized_no_pay=3)
-  eligible + deduped: 12 -> 0
-  new since last run: 0
+  prefilter: 12 -> 3 (dropped title=8 location=1 stale=0)
+  eligible + deduped: 12 -> 3
+  new since last run: 3
 
-nothing new today. preview: out\digest.html
+[3/5] screening 3 jobs (keyword stub — DEV ONLY)
+  2 scored >= 6.0
+
+[4/5] drafting kits for 2
+  skipped (keyword scorer / --no-draft)
+
+[5/5] digest
+  wrote out\digest.html
   --send not passed, email skipped
+
+funnel: 12 scanned -> 3 passed filters -> 3 new -> 2 in digest
 ```
 
-Why did 3 postings stop at `unrecognized_no_pay=3`? The shipped `config.yaml` checks pay (`min_stipend` / `min_annual`) and drops unstated-pay postings from companies not in `recognized_companies` or `companies.yaml`. The 4 bundled mock boards are fictional names without stated INR pay, so the gate catches them as designed.
+With `allow_unstated_locations` (`bangalore`, `bengaluru`) enabled in `config.yaml`, the 3 Bangalore matches pass without requiring an INR figure, and `2` clear `score_threshold: 6.0` under the keyword stub.
 
 Open `out/digest.html` in your browser to confirm the digest file builds cleanly.
 
-**If this runs cleanly (or you also run `python -m pytest tests -q` and see 392 passed), your setup is fine** and every problem from here is configuration, not installation.
+**If this runs cleanly (or you also run `python -m pytest tests -q` and see 393 passed), your setup is fine** and every problem from here is configuration, not installation.
 
 > The keyword scorer is for testing only. It has no idea what the words mean — it can't tell a Staff role from an intern one. Never judge real jobs by it.
 
@@ -205,12 +214,15 @@ filters:
     - karnataka
     - india
   allow_remote: true  # allows unrestricted remote or remote in your allowed locations
-  max_age_days: 30
+  max_age_days: 90
   min_stipend: 25000
   require_min_stipend: false
   min_annual: 350000  # ₹3.5 LPA floor
+  allow_unstated_locations:
+    - bangalore
+    - bengaluru
 
-score_threshold: 7.0  # below this, no draft and no digest slot
+score_threshold: 6.0  # below this, no draft and no digest slot
 max_per_digest: 10    # hard cap on drafted jobs per run
 ```
 
@@ -225,7 +237,7 @@ Things worth knowing:
 
 ## Step 9 — Pick your companies
 
-Open `companies.yaml`. It ships with **95 companies** across Greenhouse, Ashby, and Lever, and also supports Workable, SmartRecruiters, and Recruitee (when enabled in `config.yaml` under `sources.extra_ats`):
+Open `companies.yaml`. It ships with **145 companies** across Greenhouse, Ashby, Lever, SmartRecruiters, and Recruitee, and also supports Workable (when enabled in `config.yaml` under `sources.extra_ats`):
 
 | Careers board URL | `ats` | `slug` |
 |---|---|---|
