@@ -215,7 +215,7 @@ filters:
     - india
   allow_remote: true  # allows unrestricted remote or remote in your allowed locations
   max_age_days: 90
-  min_stipend: 25000
+  min_stipend: 20000
   require_min_stipend: false
   min_annual: 350000  # ₹3.5 LPA floor
   allow_unstated_locations:
