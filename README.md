@@ -50,7 +50,7 @@
 
 ## Features
 
-1. **Multi-Source Ingestion (`jobhunt/fetch.py`)**: Polls **6 public ATS APIs** (`greenhouse`, `lever`, `ashby`, `workable`, `smartrecruiters`, `recruitee`) and **3 no-key job feeds** (`remotive`, `himalayas`, `arbeitnow`). Uses `ThreadPoolExecutor(max_workers=10)`, 3-attempt retries with exponential backoff (`1s`, `2s`) on connection/timeout/5xx failures, JSON envelope validation, SmartRecruiters pagination + detail hydration (up to 5 pages / 50 postings), and pure `parse_*` functions kept separate from HTTP. `companies.yaml` ships with **96** boards (`69` Greenhouse, `21` Ashby, `6` Lever).
+1. **Multi-Source Ingestion (`jobhunt/fetch.py`)**: Polls **6 public ATS APIs** (`greenhouse`, `lever`, `ashby`, `workable`, `smartrecruiters`, `recruitee`) and **3 no-key job feeds** (`remotive`, `himalayas`, `arbeitnow`). Uses `ThreadPoolExecutor(max_workers=10)`, 3-attempt retries with exponential backoff (`1s`, `2s`) on connection/timeout/5xx failures, JSON envelope validation, SmartRecruiters pagination + detail hydration (up to 5 pages / 50 postings), and pure `parse_*` functions kept separate from HTTP. `companies.yaml` ships with **95** boards (`68` Greenhouse, `21` Ashby, `6` Lever).
 2. **Deterministic Prefiltering & Compensation Gate (`jobhunt/prefilter.py`)**: Filters before any LLM token is spent — title `include_titles`/`exclude_titles` regexes, `internship_only` checks, location & remote restrictions (including Himalayas `locationRestrictions` and `UTC+5:30` / `Asia/Kolkata` timezone offsets), `max_age_days` (`30` in `config.yaml`), INR stipend/annual salary parsing (`min_stipend: 25000`, `min_annual: 350000`, masking PPO/future conversion pay and foreign currencies), and a `recognized_companies` gate (merging `config.yaml`'s 35 companies with all employers in `companies.yaml`).
 3. **Three-Tier Cross-Source Deduplication (`jobhunt/prefilter.py`)**: Eliminates duplicate listings across boards and feeds by (1) exact `job_id`, (2) normalized URL (`https`, stripping `www.`, default ports, trailing `/`, `utm_*` and tracking query params while preserving SPA `#/...` routes), and (3) normalized `(company, title, location)` across distinct sources (normalizing legal suffixes and Indian city aliases such as `bengaluru` ↔ `bangalore`).
 4. **Target-Role Prioritization (`jobhunt/matching.py`)**: Orders surviving candidates before `--limit` slicing — grouping by career-level band when `seniority` is `"intern"`, ranking by `target_titles` word overlap, and interleaving one posting per company in round-robin turns so a single employer cannot exhaust a limited run.
@@ -162,7 +162,7 @@ jobhunt/
   store.py          File-locked atomic seen.json persistence & out/tracker.csv export
   mock.py           12 native-format fixtures across 4 mock boards
 config.yaml         Filters, internship_filters, LLM thresholds, paths, sources, recognized_companies
-companies.yaml      96 ATS boards (Greenhouse, Ashby, Lever)
+companies.yaml      95 ATS boards (Greenhouse, Ashby, Lever)
 .github/workflows/  daily.yml (06:00 IST daily digest) + test.yml (offline pytest CI)
 tests/              392 zero-network tests across 11 test files
 ```

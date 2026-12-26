@@ -55,7 +55,6 @@ companies:
   - {ats: greenhouse, slug: carta,                          name: Carta}
   - {ats: greenhouse, slug: checkr,                         name: Checkr}
   - {ats: greenhouse, slug: chime,                          name: Chime}
-  - {ats: greenhouse, slug: coursera,                       name: Coursera}
   - {ats: greenhouse, slug: dataiku,                        name: Dataiku}
   - {ats: greenhouse, slug: deliveroo,                      name: Deliveroo}
   - {ats: greenhouse, slug: discord,                        name: Discord}

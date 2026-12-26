@@ -35,7 +35,8 @@ jobs:
         # a seen.json in the repo would mark every job as seen for anyone who
         # clones it. Cache entries are immutable, so the key is unique per run
         # and restore-keys pulls the most recent one forward.
-        uses: actions/cache@v6.1.0
+        id: restore_store
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             seen.json
@@ -68,6 +69,7 @@ jobs:
           python -c "import json;from jobhunt.cli import validate_profile;validate_profile(json.load(open('profile.json', encoding='utf-8-sig')));print('profile.json validated OK')"
 
       - name: Run the pipeline
+        id: run_pipeline
         env:
           LLM_PROVIDER: ${{ vars.LLM_PROVIDER || (secrets.GEMINI_API_KEY != '' && 'gemini') || 'anthropic' }}
           SCREEN_PROVIDER: ${{ vars.SCREEN_PROVIDER }}
@@ -106,3 +108,12 @@ jobs:
           else
             echo "no seen.json — first run, or the cache expired"
           fi
+
+      - name: Save the dedupe store
+        if: ${{ !cancelled() && (steps.run_pipeline.outcome == 'success' || steps.run_pipeline.outcome == 'failure') && hashFiles('seen.json', 'out/tracker.csv') != '' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            seen.json
+            out/tracker.csv
+          key: jobhunt-seen-${{ github.run_id }}-${{ github.run_attempt }}

@@ -225,7 +225,7 @@ Things worth knowing:
 
 ## Step 9 — Pick your companies
 
-Open `companies.yaml`. It ships with **96 companies** across Greenhouse, Ashby, and Lever, and also supports Workable, SmartRecruiters, and Recruitee (when enabled in `config.yaml` under `sources.extra_ats`):
+Open `companies.yaml`. It ships with **95 companies** across Greenhouse, Ashby, and Lever, and also supports Workable, SmartRecruiters, and Recruitee (when enabled in `config.yaml` under `sources.extra_ats`):
 
 | Careers board URL | `ats` | `slug` |
 |---|---|---|
