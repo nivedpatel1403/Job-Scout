@@ -74,7 +74,7 @@ npm run dev -- --host 127.0.0.1
 
 Open [the dashboard](http://127.0.0.1:5173), [the 5-step setup wizard](http://127.0.0.1:5173/setup), or [the FastAPI health check](http://127.0.0.1:8000/api/health).
 
-![Setup Wizard Step 2 showing resume upload and extracted profile preview](design/screenshots/setup-step2-dark.png)
+![Setup Wizard Step 2 showing resume upload and extracted profile preview](design/screenshots/setup-step2-light.png)
 
 *First-time onboarding wizard (`/setup`): configure AI provider `.env` keys, parse your `.pdf`/`.txt`/`.md` resume into `profile.json`, tune salary/location preferences, and optionally test SMTP.*
 
