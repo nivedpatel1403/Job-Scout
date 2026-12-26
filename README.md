@@ -1,218 +1,164 @@
-# jobhunt — Personal Job-Search & Application-Kit Agent
+# Job Scout (`jobhunt`)
 
-**jobhunt** automates daily job discovery without removing human judgment. Conventional scrapers either violate platform terms or dump hundreds of noisy listings into your inbox. `jobhunt` pulls directly from public ATS APIs and no-key job feeds, runs a deterministic zero-token filter and pay/company gate, deduplicates across sources, scores surviving roles against your profile with quoted requirement evidence, drafts tailored application kits for top matches, and emails an inline-CSS HTML digest.
+**Deterministic job discovery. Evidence-grounded screening. Inspectable application kits.**
 
-**It never submits an application.** It finds, filters, ranks, and drafts. You read the digest, edit the cover note, and press submit yourself.
+Job Scout polls public ATS APIs and no-key job feeds, filters postings before spending a token, scores surviving roles against your profile with quoted requirement evidence, drafts tailored application kits, and serves a local React + FastAPI dashboard with encrypted GitHub Actions sync. **It never submits an application** — it finds, filters, ranks, and drafts while you stay in control.
 
-> **New to Python?** Read **[SETUP.md](SETUP.md)** instead — a step-by-step guide that assumes nothing is installed.
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square)
+![React and TypeScript](https://img.shields.io/badge/React-TypeScript-20272B?style=flat-square)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-20272B?style=flat-square)
+![License](https://img.shields.io/badge/Human--in--the--Loop-Never%20Auto--Applies-84CC16?style=flat-square)
 
----
+[Quick start](#quick-start) · [Architecture](#architecture) · [Providers & CI Sync](#providers--encrypted-ci-sync) · [Verification](#verification-and-current-limits) · [Setup Guide](SETUP.md)
 
-## Architecture Overview
+![Job Scout Dashboard in Dark Mode showing sample pipeline funnel metrics and ranked entry-level matches](design/screenshots/dashboard-dark-mirror.png)
 
-```
-     +-------------------------------------------------------------------+
-     |              PUBLIC ATS BOARDS (6) & NO-KEY FEEDS (3)             |
-     |  Greenhouse · Lever · Ashby · Workable · SmartRecruiters · Recruitee |
-     |                  Remotive · Himalayas · Arbeitnow                 |
-     +---------------------------------+---------------------------------+
-                                       | JSON Payloads (Retry + Envelope Check)
-                                       v
-+-----------------------------------------------------------------------------+
-|                           JOBHUNT DAILY PIPELINE                            |
-|                                                                             |
-|  +----------------------+   +----------------------+   +-----------------+  |
-|  | 1. INGESTION         |-->| 2. PREFILTER & PAY   |-->| 3. DEDUPE &     |  |
-|  | (jobhunt/fetch.py)   |   | (jobhunt/prefilter.py|   |    PRIORITIZE   |  |
-|  | Parallel board fetch |   | Title, city/remote,  |   | (prefilter.py + |  |
-|  | & pure ATS parsers   |   | timezone, age, INR   |   |  matching.py)   |  |
-|  |                      |   | pay & company gate   |   | 3-tier dedupe + |  |
-|  +----------------------+   +----------------------+   | company turns   |  |
-|                                                        +--------+--------+  |
-|                                                                 |           |
-|  +--------------------------------------------------------------v--------+  |
-|  |             4. EVIDENCE SCREENING & KIT DRAFTING                      |  |
-|  |     (jobhunt/llm.py + requirements.py via jobhunt/providers.py)       |  |
-|  |   Batched JD screening with quoted evidence + per-job kit drafting    |  |
-|  +------------------------+----------------------------+-----------------+  |
-|                           |                            |                    |
-|                           v                            v                    |
-|  +-----------------------------+      +----------------------------------+  |
-|  | 5. TRACKER & STORE          |      | 6. HTML DIGEST & DELIVERY        |  |
-|  | (jobhunt/store.py)          |      | (jobhunt/digest.py + mailer.py)  |  |
-|  | File-locked atomic          |      | Inline-CSS dark HTML digest,     |  |
-|  | seen.json + out/tracker.csv |      | Quick scan, pills & STARTTLS     |  |
-|  +-----------------------------+      +----------------------------------+  |
-+-----------------------------------------------------------------------------+
-```
+*The local React dashboard (`1440×900`) rendered with offline sample data. Real local mode reads your `profile.json`, `config.yaml`, `companies.yaml`, and `seen.json` with zero secrets or profile data stored in `localStorage`.*
 
 ---
 
-## Features
+## What it does
 
-1. **Multi-Source Ingestion (`jobhunt/fetch.py`)**: Polls **6 public ATS APIs** (`greenhouse`, `lever`, `ashby`, `workable`, `smartrecruiters`, `recruitee`) and **3 no-key job feeds** (`remotive`, `himalayas`, `arbeitnow`). Uses `ThreadPoolExecutor(max_workers=10)`, 3-attempt retries with exponential backoff (`1s`, `2s`) on connection/timeout/5xx failures, JSON envelope validation, SmartRecruiters pagination + detail hydration (up to 5 pages / 50 postings), and pure `parse_*` functions kept separate from HTTP. `companies.yaml` ships with **145** boards (`88` Greenhouse, `36` Ashby, `13` Lever, `7` SmartRecruiters, `1` Recruitee).
-2. **Deterministic Prefiltering & Compensation Gate (`jobhunt/prefilter.py`)**: Filters before any LLM token is spent — title `include_titles`/`exclude_titles` regexes, `internship_only` checks, location & remote restrictions (including Himalayas `locationRestrictions` and `UTC+5:30` / `Asia/Kolkata` timezone offsets), `max_age_days` (`90` in `config.yaml`), INR stipend/annual salary parsing (`min_stipend: 20000`, `min_annual: 350000`, masking PPO/future conversion pay and foreign currencies), `allow_unstated_locations` (`bangalore`, `bengaluru`), and a `recognized_companies` gate (merging `config.yaml`'s 35 companies with all employers in `companies.yaml`).
-3. **Three-Tier Cross-Source Deduplication (`jobhunt/prefilter.py`)**: Eliminates duplicate listings across boards and feeds by (1) exact `job_id`, (2) normalized URL (`https`, stripping `www.`, default ports, trailing `/`, `utm_*` and tracking query params while preserving SPA `#/...` routes), and (3) normalized `(company, title, location)` across distinct sources (normalizing legal suffixes and Indian city aliases such as `bengaluru` ↔ `bangalore`).
-4. **Target-Role Prioritization (`jobhunt/matching.py`)**: Orders surviving candidates before `--limit` slicing — grouping by career-level band when `seniority` is `"intern"`, ranking by `target_titles` word overlap, and interleaving one posting per company in round-robin turns so a single employer cannot exhaust a limited run.
-5. **Evidence-Validated Screening & Kit Drafting (`jobhunt/llm.py`, `jobhunt/requirements.py`, `jobhunt/providers.py`)**:
-   - `extract_requirements()` extracts up to 10 requirement lines per JD (`screen_jd_chars: 12000`, `screen_batch_size: 3`).
-   - `screen()` evaluates every requirement against indexed `CANDIDATE FACTS` from `profile.json`, prevents `years_experience` from satisfying degree requirements, downgrades unverified specialized terms (`OWASP`, `VAPT`, `CTF`, `bug bounty`, `LLM`, `tier-1`) to `unknown`, retries a single invalid-evidence job once, and caps `ineligible` scores at `4.0` and `uncertain` scores at `7.0`.
-   - `draft()` (`draft_jd_chars: 12000`, `score_threshold: 6.0`, `max_per_digest: 10`) generates `fit_summary`, `tailored_bullets`, `cover_note` (validated as first-person), `questions_to_ask`, and evidence-derived `gaps`.
-   - Swappable `Provider` backends (`anthropic`, `gemini`, `groq`, `openai-compatible` / `openai` / `openai_compatible`, `ollama`) with preflight credential checks, 3-attempt retries, and a dev-only `--scorer keyword` stub.
-6. **Inline-CSS Digest & SMTP Delivery (`jobhunt/digest.py`, `jobhunt/mailer.py`)**: Builds a dark-theme inline-CSS HTML email (`out/digest.html`) with a `Quick scan` ordered list, score badges, salary line, role/work-mode pills (`Intern`, `Apprentice`, `Trainee`, `Entry-Level`, `Part-Time`, `Bangalore`, `Remote`, `Hybrid`), board dates, eligibility status, requirement evidence, source counts/warnings, `Search incomplete` alerts when sources or screening partially fail, and safe `http`/`https` apply links. Sends via SMTP + `STARTTLS` with reconnect retry and refused-recipient checks.
-7. **File-Locked Atomic Store & CSV Export (`jobhunt/store.py`)**: Persists `seen.json` (reading UTF-8, UTF-8 BOM, and legacy `cp1252`), protects writes with OS file locks (`msvcrt` / `fcntl`), merges concurrent on-disk updates, writes via temp file + `os.fsync` + atomic `os.replace`, and exports `out/tracker.csv`.
-8. **CLI & Automated Daily Schedule (`jobhunt/cli.py`, `.github/workflows/daily.yml`)**: Rejects duplicate YAML keys on load (`_UniqueKeyLoader`), validates `profile.json` schemas, supports `--mock`, `--scorer`, `--no-draft`, `--refresh`, `--send`, `--internship`, and `--limit`, and runs automatically via GitHub Actions every day at **06:00 IST** (`cron: "30 0 * * *"`), carrying `seen.json` and `out/tracker.csv` across runs via `actions/cache`.
+| Capability | Implementation |
+| --- | --- |
+| Multi-source ingestion | Polls **6 public ATS APIs** (`greenhouse`, `lever`, `ashby`, `workable`, `smartrecruiters`, `recruitee`) and **3 no-key feeds** (`remotive`, `himalayas`, `arbeitnow`) across **145** configured boards with retries and pure parsers. |
+| Zero-token prefiltering | Deterministic regex title gates (`include_titles` / `exclude_titles`), `internship_only`, location/remote/timezone rules (`UTC+5:30`), `max_age_days`, INR stipend/annual pay floors, and `recognized_companies` filtering. |
+| Cross-source deduplication | Three-tier dedupe by `job_id`, normalized URL (`https`, tracking params stripped, SPA `#/...` preserved), and `(company, title, location)` across distinct boards/feeds. |
+| Evidence-checked screening | Extracts JD requirements (`extract_requirements`), verifies quoted JD + profile evidence (`CANDIDATE FACTS`), caps `ineligible`/`uncertain` scores, and drafts first-person `cover_note`, `tailored_bullets`, and `questions_to_ask`. |
+| Local web dashboard | React + TypeScript + Tailwind UI paired with a `127.0.0.1` FastAPI bridge (`api/`): Setup Wizard, Jobs split-pane evidence matrix, Kanban Application Tracker, live pipeline runner, and config/profile editors with `out/backups/`. |
+| Encrypted CI sync | Runs daily at **06:00 IST** via GitHub Actions, encrypts `seen.json` with Fernet (`SYNC_ENCRYPTION_KEY`) into `seen.json.enc`, and merges CI drafts locally via `gh` without overwriting local `status`, `applied`, `applied_on`, or `notes`. |
 
 ---
 
-## Quick Start
+## Quick start
 
-### 1. Offline Smoke Run (30 seconds, no API key)
+### 1. Install
 
-```bash
-git clone <your-repo> && cd jobhunt
-python -m venv .venv && .venv/Scripts/activate      # Windows
-# python -m venv .venv && source .venv/bin/activate # macOS/Linux
-pip install -r requirements.txt
+Use **Python 3.11+** and **Node.js 20+** (`Node.js 22+` / `24 LTS` supported). Commands below use PowerShell from the repository root.
 
-python -m jobhunt run --mock --scorer keyword
+```powershell
+git clone https://github.com/nivedpatel1403/Job-Scout.git
+cd Job-Scout
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
-`--mock` runs 12 bundled native-format postings (`jobhunt/mock.py`) across 4 mock boards through the real parsers with no network calls, and falls back to `profile.example.json` if `profile.json` does not exist. With the shipped `config.yaml`, you should see:
+Keep `.env`, `profile.json`, and `seen.json` local (all three are gitignored alongside `out/`).
 
-```text
-[1/5] fetching boards
-  [mock] 12 postings from 4 boards
+### 2. Try an offline smoke run — no API key required
 
-[2/5] filtering
-  prefilter: 12 -> 3 (dropped title=8 location=1 stale=0)
-  eligible + deduped: 12 -> 3
-  new since last run: 3
-
-[3/5] screening 3 jobs (keyword stub — DEV ONLY)
-  2 scored >= 6.0
-
-[4/5] drafting kits for 2
-  skipped (keyword scorer / --no-draft)
-
-[5/5] digest
-  wrote out\digest.html
-  --send not passed, email skipped
-
-funnel: 12 scanned -> 3 passed filters -> 3 new -> 2 in digest
-subject: 2 jobs worth your time — 26 Dec 2026
-tracker: {'tracked': 3, 'emailed': 0, 'applied': 0}  (out\tracker.csv)
+```powershell
+.\.venv\Scripts\python.exe -m jobhunt run --mock --scorer keyword
 ```
 
-With `allow_unstated_locations` (`bangalore`, `bengaluru`) enabled in `config.yaml`, the 3 Bangalore title+location matches (`acme-edge`, `novapay`, `quantstack`) pass through and `2` clear `score_threshold: 6.0` under the keyword stub — verifying the pipeline end-to-end. Open `out/digest.html` to preview the rendered digest.
+`--mock` runs 12 bundled native-format postings (`jobhunt/mock.py`) through the real parsers, prefilter, dedupe, and atomic `seen.json` + `out/tracker.csv` store with zero network calls.
 
-> `--scorer keyword` is **dev-only** for pipeline verification. Never use it to evaluate real postings.
+> `--scorer keyword` is **dev-only** for offline pipeline verification. Use an LLM provider (`gemini`, `anthropic`, `groq`, `openai-compatible`, or `ollama`) for real job evaluation.
 
-### 2. Configure Profile, Sources, and Filters
+### 3. Open the React dashboard
 
-1. **Build `profile.json`** from a `.pdf` (Anthropic/Gemini native PDF support) or `.txt`/`.md` resume:
-   ```bash
-   cp .env.example .env      # add GEMINI_API_KEY (or ANTHROPIC_API_KEY / GROQ_API_KEY)
-   python -m jobhunt profile --resume resume.pdf
-   ```
-   Review `profile.json` (gitignored) — especially `years_experience`, `seniority`, `education`, `target_titles`, and `core_skills`.
+Start the FastAPI backend (`127.0.0.1:8000`) in one terminal:
 
-2. **Configure boards & feeds** in `companies.yaml` and `config.yaml`:
-   - `companies.yaml` accepts `greenhouse`, `lever`, `ashby`, plus `workable`, `smartrecruiters`, and `recruitee` (enabled under `sources.extra_ats`).
-   - `config.yaml` toggles `sources.feeds` (`remotive`, `himalayas`, `arbeitnow`), `filters`, `internship_filters`, `recognized_companies`, and LLM thresholds.
-   - **No LinkedIn or Naukri:** neither offers a public unauthenticated API, and scraping violates their terms of service.
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
+```
 
-3. **Run the real pipeline**:
-   ```bash
-   python -m jobhunt run --limit 10         # preview digest (out/digest.html + out/tracker.csv)
-   python -m jobhunt run --internship       # force internship_only + internship_filters overlay
-   python -m jobhunt run --no-draft         # screen only, skip kit drafting
-   python -m jobhunt run --refresh          # re-evaluate prior non-applied/non-emailed jobs
-   python -m jobhunt run --send             # build and email the digest
-   ```
+Start the Vite frontend (`127.0.0.1:5173`) in a second terminal:
 
-4. **Track applications**:
-   ```bash
-   python -m jobhunt applied "greenhouse:stripe:5501001"
-   python -m jobhunt stats
-   ```
+```powershell
+cd frontend
+npm ci
+npm run dev -- --host 127.0.0.1
+```
 
-### 3. Providers & Automated Scheduling
+Open [the dashboard](http://127.0.0.1:5173), [the 5-step setup wizard](http://127.0.0.1:5173/setup), or [the FastAPI health check](http://127.0.0.1:8000/api/health).
 
-Configure providers globally (`LLM_PROVIDER`) or per stage (`SCREEN_PROVIDER` / `DRAFT_PROVIDER` and `SCREEN_MODEL` / `DRAFT_MODEL`) in `.env` (loaded automatically without `python-dotenv`):
+![Setup Wizard Step 2 showing resume upload and extracted profile preview](design/screenshots/setup-step2-dark.png)
+
+*First-time onboarding wizard (`/setup`): configure AI provider `.env` keys, parse your `.pdf`/`.txt`/`.md` resume into `profile.json`, tune salary/location preferences, and optionally test SMTP.*
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    UI["React Dashboard + Setup Wizard (127.0.0.1:5173)"] <-->|REST + SSE| API["FastAPI Bridge (127.0.0.1:8000)"]
+    CLI["CLI (python -m jobhunt)"] --> PIPE["Fetch -> Prefilter -> Dedupe -> Prioritize"]
+    API --> PIPE
+    PIPE --> LLM["Evidence Screening & Kit Drafting (providers.py)"]
+    LLM --> STORE["Atomic Store (seen.json + out/tracker.csv)"]
+    LLM --> DIGEST["Inline-CSS Digest + STARTTLS Mailer (out/digest.html)"]
+    CI["GitHub Actions (daily.yml @ 06:00 IST)"] -->|Fernet seen.json.enc| SYNC["Sync from CI (gh CLI + SYNC_ENCRYPTION_KEY)"]
+    SYNC -->|Preserves local status & notes| STORE
+```
+
+---
+
+## Light & Dark Themes
+
+![Job Scout Dashboard in Light Mode](design/screenshots/dashboard-light-mirror.png)
+
+*Light mode mirrors the Dark surface hierarchy with frosted sage glassmorphism, soft raised elevation, and WCAG-readable contrast (`jobscout_theme` in `localStorage`).*
+
+---
+
+## Providers & Encrypted CI Sync
+
+Configure providers globally (`LLM_PROVIDER`) or per stage (`SCREEN_PROVIDER` / `DRAFT_PROVIDER` and `SCREEN_MODEL` / `DRAFT_MODEL`) in `.env`:
 
 | Provider | Value | Key Env Var | PDF Resume | Built-in Defaults (`screen` / `draft`) |
 |---|---|---|---|---|
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY` | yes | `claude-haiku-4-5-20251001` / `claude-sonnet-5` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY` | yes | `gemini-3.5-flash-lite` / `gemini-3.6-flash` |
 | Groq | `groq` | `GROQ_API_KEY` | no | `llama-3.3-70b-versatile` / `llama-3.3-70b-versatile` |
-| OpenAI-compatible | `openai-compatible` (`openai`, `openai_compatible`) | `GROQ_API_KEY` + `LLM_BASE_URL` | no | `gpt-4o-mini` / `gpt-4o` |
+| OpenAI-compatible | `openai-compatible` | `GROQ_API_KEY` + `LLM_BASE_URL` | no | `gpt-4o-mini` / `gpt-4o` |
 | Ollama | `ollama` | none (`OLLAMA_HOST`) | no | `llama3.1` / `llama3.1` |
 
-For automated runs at **06:00 IST every day**, enable [`.github/workflows/daily.yml`](.github/workflows/daily.yml) in your fork and set:
-- **Secrets**: `PROFILE_JSON`, `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `GROQ_API_KEY`, `SMTP_USER`, `SMTP_PASS` (Gmail [App Password](https://myaccount.google.com/apppasswords)), `MAIL_TO`, and optional `SMTP_HOST` / `SMTP_PORT`.
-- **Variables** (optional): `LLM_PROVIDER`, `SCREEN_PROVIDER`, `DRAFT_PROVIDER`, `SCREEN_MODEL`, `DRAFT_MODEL`.
+For daily **06:00 IST** automation via [`.github/workflows/daily.yml`](.github/workflows/daily.yml):
+
+1. Set repository secrets: `PROFILE_JSON`, your LLM key (`GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `GROQ_API_KEY`), SMTP credentials (`SMTP_USER`, `SMTP_PASS`, `MAIL_TO`), and `SYNC_ENCRYPTION_KEY`.
+2. Put the same `SYNC_ENCRYPTION_KEY` in your local `.env`.
+3. CI encrypts `seen.json` into `seen.json.enc` (`store-<run_number>` artifact) — no unencrypted personal digest, CSV, or `seen.json` artifact is uploaded on public repositories.
+4. Click **Sync from CI** in the dashboard to download, decrypt, and merge CI drafts into local `seen.json` cleanly.
 
 ---
 
-## Repository Layout
+## Verification and Current Limits
 
-```text
-jobhunt/
-  __init__.py       Package version (1.0.0)
-  __main__.py       `python -m jobhunt` entry point
-  cli.py            Subcommands (profile, run, applied, stats), YAML & profile validation
-  fetch.py          Job dataclass, strip_html, 6 ATS parsers, 3 feed parsers, retries
-  prefilter.py      Title/location/timezone/age/pay/company gates + 3-tier dedupe_jobs
-  matching.py       prioritize() — career-level, target-title overlap & company turns
-  requirements.py   extract_requirements() — deterministic JD requirement extraction
-  providers.py      Provider interface + 5 backends with preflight & retry handling
-  llm.py            build_profile(), screen() with evidence checks, draft(), keyword_screen()
-  digest.py         Inline-CSS HTML digest builder with Quick scan, pills & source stats
-  mailer.py         SMTP + STARTTLS delivery with connection retry
-  store.py          File-locked atomic seen.json persistence & out/tracker.csv export
-  mock.py           12 native-format fixtures across 4 mock boards
-config.yaml         Filters, internship_filters, LLM thresholds, paths, sources, recognized_companies
-companies.yaml      145 ATS boards (Greenhouse, Ashby, Lever, SmartRecruiters, Recruitee)
-.github/workflows/  daily.yml (06:00 IST daily digest) + test.yml (offline pytest CI)
-tests/              394 zero-network tests across 11 test files
+- **Local backend & pipeline suite:** `419` tests passing (`.venv\Scripts\python.exe -m pytest tests -q`), covering ATS parsing, prefiltering, dedupe, evidence validation, atomic `Store`, FastAPI `Host`/`Origin` enforcement, secret-free provider health, `.env`/`config.yaml` backups, idempotent CI sync, and unchanged local data on corrupt/failed sync.
+- **Local frontend suite & build:** `9` Vitest files (`14` tests) and `tsc -b && vite build` passing.
+- **Platform scope:** Polls public unauthenticated ATS APIs and no-key feeds only. LinkedIn and Naukri are intentionally excluded (no unauthenticated public APIs).
+- **Security boundary:** Backend enforces `127.0.0.1` / `localhost` `Host` & `Origin` checks, writes timestamped backups under `out/backups/` before modifying `.env`, `config.yaml`, `companies.yaml`, or `profile.json`, and never returns secret keys or SMTP passwords to the browser.
+
+---
+
+## Development Checks
+
+From the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests -q
+```
+
+From `frontend/`:
+
+```powershell
+npm test
+npm run build
 ```
 
 ---
 
-## Running Verification Tests
+## Key Files
 
-Run the full **394-test** offline suite (no network, no API key required):
-
-```bash
-python -m pytest tests -q
-```
-
-Verbose run:
-
-```bash
-python -m pytest -v
-```
-
-[`.github/workflows/test.yml`](.github/workflows/test.yml) runs `pytest` automatically across Python `3.11` and `3.12` on pushes/PRs to `main` and manual dispatch.
-
----
-
-## Local Web UI (Scaffold)
-
-Run the FastAPI backend (`127.0.0.1:8000`) and Vite React frontend (`127.0.0.1:5173`) in two terminals:
-
-```bash
-# Terminal 1 — Backend API
-pip install -r requirements.txt
-uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-```bash
-# Terminal 2 — Frontend UI
-cd frontend
-npm install
-npm run dev
-```
-
-Health check: `http://127.0.0.1:8000/api/health` → `{"status": "ok"}`.
+| Path | Purpose |
+| --- | --- |
+| [`jobhunt/`](jobhunt) | Core pipeline (`fetch.py`, `prefilter.py`, `matching.py`, `requirements.py`, `llm.py`, `providers.py`, `digest.py`, `mailer.py`, `store.py`, `sync_crypto.py`, `cli.py`). |
+| [`api/`](api) | FastAPI local bridge (`main.py`, `storage.py`, `routes_jobs.py`, `routes_runs.py`, `routes_config.py`). |
+| [`frontend/`](frontend) | React + TypeScript + Vite + Tailwind web dashboard (`14` component/page tests). |
+| [`config.yaml`](config.yaml) | Regex filters, location/remote rules, INR pay floors, LLM thresholds, and source toggles. |
+| [`companies.yaml`](companies.yaml) | 145 public ATS boards across Greenhouse, Ashby, Lever, SmartRecruiters, and Recruitee. |
+| [`.github/workflows/`](.github/workflows) | [`daily.yml`](.github/workflows/daily.yml) (06:00 IST digest + encrypted store) and [`test.yml`](.github/workflows/test.yml) (CI pytest). |
+| [`SETUP.md`](SETUP.md) | Step-by-step beginner setup guide. |
