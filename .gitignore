@@ -37,3 +37,9 @@ Thumbs.db
 # local notes and locks
 *.local.md
 *.lock
+
+# frontend
+node_modules/
+dist/
+frontend/node_modules/
+frontend/dist/

@@ -195,3 +195,24 @@ python -m pytest -v
 ```
 
 [`.github/workflows/test.yml`](.github/workflows/test.yml) runs `pytest` automatically across Python `3.11` and `3.12` on pushes/PRs to `main` and manual dispatch.
+
+---
+
+## Local Web UI (Scaffold)
+
+Run the FastAPI backend (`127.0.0.1:8000`) and Vite React frontend (`127.0.0.1:5173`) in two terminals:
+
+```bash
+# Terminal 1 — Backend API
+pip install -r requirements.txt
+uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+```bash
+# Terminal 2 — Frontend UI
+cd frontend
+npm install
+npm run dev
+```
+
+Health check: `http://127.0.0.1:8000/api/health` → `{"status": "ok"}`.
