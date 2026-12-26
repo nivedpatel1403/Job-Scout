@@ -18,7 +18,7 @@ from yaml.nodes import MappingNode, Node, SequenceNode
 
 from . import digest as digest_mod
 from . import llm, mailer
-from .fetch import enabled_ats, fetch_all, fetch_configured
+from .fetch import enabled_ats, fetch_all, fetch_configured, hydrate_missing_descriptions
 from .mock import fetch_all_mock
 from .matching import prioritize
 from .prefilter import dedupe_jobs, prefilter
@@ -403,6 +403,15 @@ def cmd_run(args) -> int:
         return 1 if source_failure or (args.send and not sent) else 0
 
     # ---- 3. screen
+    if not args.mock:
+        hydrate_warnings: list[str] = []
+        hydrate_missing_descriptions(jobs, warnings=hydrate_warnings)
+        if hydrate_warnings and isinstance(source_counts, dict):
+            existing_warnings = source_counts.setdefault("warnings", [])
+            if isinstance(existing_warnings, list):
+                existing_warnings.extend(hydrate_warnings)
+            source_failure = source_failure or digest_mod.has_http_failure(source_counts)
+
     scorer = "keyword" if args.scorer == "keyword" else "llm"
     if scorer == "keyword":
         print(f"\n[3/5] screening {len(jobs)} jobs (keyword stub — DEV ONLY)")

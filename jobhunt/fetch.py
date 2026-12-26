@@ -831,6 +831,71 @@ def _valid_response_envelope(source: str, body: Any) -> bool:
     )
 
 
+def _hydrate_smartrecruiters_detail(
+    slug: str,
+    jid: str,
+    job: Job,
+    sess: Any,
+    warnings: list[str] | None,
+) -> None:
+    """Populate description, salary, and apply URL from SmartRecruiters' detail endpoint."""
+    try:
+        detail_url = (
+            f"https://api.smartrecruiters.com/v1/companies/"
+            f"{quote(slug, safe='')}/postings/{quote(jid, safe='')}"
+        )
+        dr = sess.get(
+            detail_url, headers=UA, timeout=TIMEOUT,
+            allow_redirects=False,
+        )
+        try:
+            if dr.status_code == 200:
+                detail = dr.json()
+                if isinstance(detail, dict):
+                    job.description = _smartrecruiters_description(detail) or job.description
+                    if not job.salary:
+                        job.salary = _as_str(detail.get("salary")) or None
+                    job.url = (
+                        _as_str(detail.get("applyUrl"))
+                        or _as_str(detail.get("postingUrl"))
+                        or job.url
+                    )
+            else:
+                _warn(
+                    f"smartrecruiters/{slug}/{jid} details -> HTTP {dr.status_code}",
+                    warnings,
+                )
+        finally:
+            dr.close()
+    except Exception as e:
+        _warn(f"smartrecruiters/{slug}/{jid} details -> {type(e).__name__}", warnings)
+
+
+def hydrate_missing_descriptions(
+    jobs: Iterable[Job],
+    session: requests.Session | None = None,
+    warnings: list[str] | None = None,
+) -> None:
+    """Fetch full details for surviving SmartRecruiters jobs beyond max_details."""
+    pending = [
+        j for j in jobs
+        if j.ats == "smartrecruiters" and not (j.description and j.description.strip())
+    ]
+    if not pending:
+        return
+    own_session = session is None
+    sess = session or requests.Session()
+    try:
+        for job in pending:
+            parts = job.job_id.split(":", 2)
+            if len(parts) != 3 or not parts[1] or not parts[2]:
+                continue
+            _hydrate_smartrecruiters_detail(parts[1], parts[2], job, sess, warnings)
+    finally:
+        if own_session:
+            sess.close()
+
+
 def _fetch_smartrecruiters_board(
     slug: str,
     company: str | None,
@@ -893,36 +958,8 @@ def _fetch_smartrecruiters_board(
             if not ref:
                 continue
             attempted_detail_ids.add(jid)
-            try:
-                detail_url = (
-                    f"https://api.smartrecruiters.com/v1/companies/"
-                    f"{quote(slug, safe='')}/postings/{quote(jid, safe='')}"
-                )
-                details_fetched += 1
-                dr = sess.get(
-                    detail_url, headers=UA, timeout=TIMEOUT,
-                    allow_redirects=False,
-                )
-                try:
-                    if dr.status_code == 200:
-                        detail = dr.json()
-                        job.description = _smartrecruiters_description(detail) or job.description
-                        if not job.salary:
-                            job.salary = _as_str(detail.get("salary")) or None
-                        job.url = (
-                            _as_str(detail.get("applyUrl"))
-                            or _as_str(detail.get("postingUrl"))
-                            or job.url
-                        )
-                    else:
-                        _warn(
-                            f"smartrecruiters/{slug}/{jid} details -> HTTP {dr.status_code}",
-                            warnings,
-                        )
-                finally:
-                    dr.close()
-            except Exception as e:
-                _warn(f"smartrecruiters/{slug}/{jid} details -> {type(e).__name__}", warnings)
+            details_fetched += 1
+            _hydrate_smartrecruiters_detail(slug, jid, job, sess, warnings)
 
         for job in page_jobs:
             if job.job_id not in seen_ids:

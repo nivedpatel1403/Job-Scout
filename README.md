@@ -175,14 +175,14 @@ jobhunt/
 config.yaml         Filters, internship_filters, LLM thresholds, paths, sources, recognized_companies
 companies.yaml      145 ATS boards (Greenhouse, Ashby, Lever, SmartRecruiters, Recruitee)
 .github/workflows/  daily.yml (06:00 IST daily digest) + test.yml (offline pytest CI)
-tests/              393 zero-network tests across 11 test files
+tests/              394 zero-network tests across 11 test files
 ```
 
 ---
 
 ## Running Verification Tests
 
-Run the full **393-test** offline suite (no network, no API key required):
+Run the full **394-test** offline suite (no network, no API key required):
 
 ```bash
 python -m pytest tests -q

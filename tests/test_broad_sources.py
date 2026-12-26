@@ -904,3 +904,37 @@ def test_fetch_configured_http_warning_triggers_digest_outage_status(monkeypatch
     assert digest.has_http_failure(counts)
     subject, _ = digest.build([], 0, 0, {}, source_counts=counts)
     assert subject.startswith("Search incomplete")
+
+
+def test_hydrate_missing_descriptions_populates_only_empty_smartrecruiters_jobs():
+    sr_empty = Job(
+        "smartrecruiters:coface:744000156467709", "smartrecruiters", "Coface",
+        "Software Engineer", "Bengaluru, India", "https://jobs.smartrecruiters.com/coface/744000156467709", "",
+    )
+    sr_filled = Job(
+        "smartrecruiters:coface:1", "smartrecruiters", "Coface",
+        "Already Filled", "Bengaluru, India", "https://jobs.smartrecruiters.com/coface/1", "Existing JD",
+    )
+    gh_empty = Job(
+        "greenhouse:acme:2", "greenhouse", "Acme",
+        "Engineer", "Bengaluru, India", "https://boards.greenhouse.io/acme/jobs/2", "",
+    )
+    detail_response = _mk_response(200, {
+        "jobAd": {"sections": {"qualifications": {"text": "<p>Python and SQL required.</p>"}}},
+        "salary": "₹10 LPA",
+        "applyUrl": "https://apply.example/coface/1",
+    })
+    session = Mock(get=Mock(return_value=detail_response))
+    warnings = []
+
+    fetch.hydrate_missing_descriptions([sr_empty, sr_filled, gh_empty], session=session, warnings=warnings)
+
+    assert session.get.call_count == 1
+    assert session.get.call_args.args[0] == (
+        "https://api.smartrecruiters.com/v1/companies/coface/postings/744000156467709"
+    )
+    assert sr_empty.description == "Python and SQL required."
+    assert sr_empty.salary == "₹10 LPA"
+    assert sr_empty.url == "https://apply.example/coface/1"
+    assert sr_filled.description == "Existing JD"
+    assert warnings == []

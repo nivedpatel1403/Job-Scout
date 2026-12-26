@@ -112,7 +112,7 @@ With `allow_unstated_locations` (`bangalore`, `bengaluru`) enabled in `config.ya
 
 Open `out/digest.html` in your browser to confirm the digest file builds cleanly.
 
-**If this runs cleanly (or you also run `python -m pytest tests -q` and see 393 passed), your setup is fine** and every problem from here is configuration, not installation.
+**If this runs cleanly (or you also run `python -m pytest tests -q` and see 394 passed), your setup is fine** and every problem from here is configuration, not installation.
 
 > The keyword scorer is for testing only. It has no idea what the words mean — it can't tell a Staff role from an intern one. Never judge real jobs by it.
 
