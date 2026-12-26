@@ -502,18 +502,79 @@ def test_all_screening_failures_leave_every_job_eligible(pipeline):
     assert status == 0 and len(recorded) == 2
 
 
-def test_preview_consumes_only_displayed_matches_without_marking_them_emailed(pipeline):
+def test_preview_does_not_record_shortlisted_or_near_miss_jobs(pipeline):
     run, provider, mail = pipeline
-    status, recorded = run(count=2, send=False)
+    provider.scores = {"test:acme:0": 9.0, "test:acme:1": 5.5, "test:acme:2": 3.0}
+
+    status, recorded = run(count=3, send=False)
     assert status == 0
-    assert set(recorded) == {"test:acme:0"}
-    assert recorded["test:acme:0"]["emailed"] is False
     mail.assert_not_called()
-    status, recorded = run(count=2)
+    assert set(recorded) == {"test:acme:2"}
+    assert recorded["test:acme:2"]["emailed"] is False
+
+    status, recorded = run(count=3, send=True)
     assert status == 0
-    assert "test:acme:1" in mail.call_args.args[1]
-    assert recorded["test:acme:1"]["emailed"] is True
-    assert recorded["test:acme:0"]["emailed"] is False
+    mail.assert_called_once()
+    body = mail.call_args.args[1]
+    assert "test:acme:0" in body
+    assert "Near misses (5.0–5.9)" in body
+    assert "Backend Engineer 1" in body
+    assert recorded["test:acme:0"]["emailed"] is True
+    assert recorded["test:acme:1"]["emailed"] is False
+    assert recorded["test:acme:2"]["emailed"] is False
+
+
+def test_failed_email_does_not_record_shortlist_or_near_misses(pipeline):
+    run, provider, mail = pipeline
+    provider.scores = {"test:acme:0": 8.5, "test:acme:1": 5.5, "test:acme:2": 2.0}
+    mail.side_effect = OSError("simulated SMTP outage")
+
+    status, recorded = run(count=3, send=True)
+    assert status == 1
+    assert set(recorded) == {"test:acme:2"}
+
+    mail.side_effect = None
+    status, recorded = run(count=3, send=True)
+    assert status == 0
+    assert set(recorded) == {"test:acme:0", "test:acme:1", "test:acme:2"}
+    assert recorded["test:acme:0"]["emailed"] is True
+    assert recorded["test:acme:1"]["emailed"] is False
+    body = mail.call_args.args[1]
+    assert "test:acme:0" in body
+    assert "Backend Engineer 1" in body
+
+
+def test_failed_draft_does_not_record_near_misses(pipeline, monkeypatch):
+    run, screen_provider, mail = pipeline
+    screen_provider.scores = {"test:acme:0": 8.0, "test:acme:1": 5.5, "test:acme:2": 2.0}
+    draft_provider = Mock(name="draft-provider")
+    draft_provider.complete.side_effect = LLMError("HTTP 503")
+    monkeypatch.setattr(cli, "resolve", lambda stage: (
+        screen_provider if stage == "screen" else draft_provider, "test-model"))
+
+    status, recorded = run(count=3, draft=True, send=True)
+    assert status == 1
+    mail.assert_not_called()
+    assert set(recorded) == {"test:acme:2"}
+
+
+def test_near_misses_are_capped_at_ten_not_drafted_and_set_subject(pipeline, monkeypatch):
+    run, screen_provider, mail = pipeline
+    draft_provider = Mock(name="draft-provider")
+    monkeypatch.setattr(cli, "resolve", lambda stage: (
+        screen_provider if stage == "screen" else draft_provider, "test-model"))
+    screen_provider.scores = {f"test:acme:{i}": 5.0 + (i % 10) * 0.09 for i in range(12)}
+
+    status, recorded = run(count=12, draft=True, send=True, score_threshold=6.0)
+    assert status == 0
+    draft_provider.complete.assert_not_called()
+    subject, body = mail.call_args.args
+    assert subject.startswith("0 top matches, 10 near misses — ")
+    assert "Near misses (5.0–5.9)" in body
+    assert "Links only — no application kit drafted." in body
+    assert "Drops:" in body
+    assert len(recorded) == 10
+    assert all(row["emailed"] is False for row in recorded.values())
 
 
 def test_rejected_jobs_are_recorded_without_an_emailed_flag(pipeline):
@@ -606,11 +667,17 @@ def test_refresh_reconsiders_old_rejections_and_updates_scores(pipeline):
     status, recorded = run(count=1, send=False)
     first_seen = recorded["test:acme:0"]["first_seen"]
     provider.scores["test:acme:0"] = 9
+    # Dry-run refresh must not overwrite/consume shortlisted matches without --send.
     status, recorded = run(count=1, send=False, refresh=True)
+    assert status == 0
+    assert recorded["test:acme:0"]["score"] == 2
+    mail.assert_not_called()
+    # Sending refresh emails and updates the stored record while keeping first_seen.
+    status, recorded = run(count=1, send=True, refresh=True)
     assert status == 0
     assert recorded["test:acme:0"]["score"] == 9
     assert recorded["test:acme:0"]["first_seen"] == first_seen
-    mail.assert_not_called()
+    mail.assert_called_once()
 
 
 def test_refresh_does_not_resend_emailed_or_applied_jobs(pipeline):

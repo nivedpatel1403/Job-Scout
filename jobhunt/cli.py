@@ -372,9 +372,12 @@ def cmd_run(args) -> int:
         }
     else:
         dedupe_seen = store.data
-    jobs = prefilter(jobs, filters)
+    prefilter_drops: dict[str, int] = {}
+    jobs = prefilter(jobs, filters, stats_out=prefilter_drops)
     passed_filters = len(jobs)
     jobs = dedupe_jobs(jobs, dedupe_seen)
+    deduped_drops = passed_filters - len(jobs)
+    after_dedupe = len(jobs)
     print(f"  eligible + deduped: {scanned} -> {len(jobs)}")
     if refresh:
         jobs = [j for j in jobs if not store.data.get(j.job_id, {}).get("applied")
@@ -383,6 +386,7 @@ def cmd_run(args) -> int:
     else:
         jobs = store.unseen(jobs)
         print(f"  new since last run: {len(jobs)}")
+    already_seen_drops = after_dedupe - len(jobs)
     jobs = prioritize(jobs, profile)
     candidates = len(jobs)
     if args.limit is not None:
@@ -391,11 +395,20 @@ def cmd_run(args) -> int:
             return 1
         jobs = jobs[:args.limit]
         print(f"  --limit {args.limit} applied")
+    limited_drops = candidates - len(jobs)
+
+    drop_counts: dict[str, int] = {
+        **prefilter_drops,
+        "deduped": deduped_drops,
+        "already_seen": already_seen_drops,
+        "limited": limited_drops,
+    }
 
     if not jobs:
         subject, doc = digest_mod.build([], scanned, 0, store.stats(),
                                        screened=0, passed_filters=passed_filters,
-                                       source_counts=source_counts)
+                                       source_counts=source_counts,
+                                       drop_counts=drop_counts)
         path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
         message = "search incomplete due to source failures" if source_failure else "nothing new today"
         print(f"\n{message}. preview: {path}")
@@ -445,12 +458,33 @@ def cmd_run(args) -> int:
 
     threshold = float(cfg.get("score_threshold", 7.0))
     top_n = int(cfg.get("max_per_digest", 5))
-    shortlist = sorted([j for j in jobs if j.score is not None and j.score >= threshold],
-                       key=lambda j: j.score or 0, reverse=True)[:top_n]
-    rejected = [j for j in jobs if j.score is not None and j.score < threshold]
-    print(f"  {len(shortlist)} scored >= {threshold}")
+    near_miss_min = float(cfg.get("near_miss_threshold", 5.0))
+    near_miss_cap = max(0, int(cfg.get("max_near_misses", 10)))
+    above = sorted([j for j in jobs if j.score is not None and j.score >= threshold],
+                   key=lambda j: j.score or 0, reverse=True)
+    shortlist = above[:top_n]
+    overflow = max(0, len(above) - len(shortlist))
+    if near_miss_min < threshold and near_miss_cap > 0:
+        near_miss_all = sorted(
+            [j for j in jobs if j.score is not None and near_miss_min <= j.score < threshold],
+            key=lambda j: j.score or 0, reverse=True,
+        )
+        near_misses = near_miss_all[:near_miss_cap]
+        hard_rejected = [j for j in jobs if j.score is not None and j.score < near_miss_min]
+    else:
+        near_miss_all = []
+        near_misses = []
+        hard_rejected = [j for j in jobs if j.score is not None and j.score < threshold]
+    drop_counts.update({
+        "screening_failed": screening_failures,
+        "below_cutoff": len(hard_rejected),
+        "near_misses": len(near_miss_all),
+        "overflow": overflow,
+    })
+    print(f"  {len(shortlist)} scored >= {threshold} ({len(near_misses)} near misses)")
 
     # ---- 4. draft
+    draft_failed = 0
     print(f"\n[4/5] drafting kits for {len(shortlist)}")
     if not shortlist:
         print("  nothing cleared the threshold")
@@ -467,14 +501,16 @@ def cmd_run(args) -> int:
             print(f"  ! drafting unavailable: {e}")
         ready = [j for j in shortlist if any(j.draft.values())]
         pending = len(shortlist) - len(ready)
+        draft_failed = pending
         if pending:
             print(f"  ! {pending} kit(s) failed; those matches remain eligible for the next run")
         if not ready:
-            store.record(rejected, emailed=False)
+            store.record(hard_rejected, emailed=False)
             store.export_csv(cfg.get("tracker_csv", "out/tracker.csv"))
             print("\nDrafting produced no kits. Retry the run; no digest was updated or emailed.")
             return 1
         shortlist = ready
+    drop_counts["draft_failed"] = draft_failed
 
     # ---- 5. digest
     print("\n[5/5] digest")
@@ -482,21 +518,24 @@ def cmd_run(args) -> int:
                                    screened=sum(j.score is not None for j in jobs),
                                    passed_filters=passed_filters,
                                    source_counts=source_counts,
-                                   screening_failures=screening_failures)
+                                   screening_failures=screening_failures,
+                                   drop_counts=drop_counts,
+                                   near_misses=near_misses)
     path = digest_mod.write(doc, cfg.get("digest_file", "out/digest.html"))
     print(f"  wrote {path}")
 
     sent = _deliver(args, subject, doc)
 
-    # Rejections are finished; failed screening and overflow matches must retry.
-    store.record(rejected, emailed=False)
-    # A preview counts as shown. Failed delivery does not consume the shortlist.
-    if not args.send or sent:
-        store.record(shortlist, emailed=sent)
+    # Hard rejections are finished. Never record shortlisted or near-miss jobs
+    # unless --send actually delivered the digest.
+    store.record(hard_rejected, emailed=False)
+    if args.send and sent:
+        store.record(near_misses, emailed=False)
+        store.record(shortlist, emailed=True)
     csv_path = store.export_csv(cfg.get("tracker_csv", "out/tracker.csv"))
 
     print(f"\nfunnel: {scanned} scanned -> {passed_filters} passed filters "
-          f"-> {candidates} new -> {len(shortlist)} in digest")
+          f"-> {candidates} new -> {len(shortlist)} in digest ({len(near_misses)} near misses)")
     print(f"subject: {subject}")
     print(f"tracker: {store.stats()}  ({csv_path})")
     return 1 if source_failure or screening_failures or (args.send and not sent) else 0

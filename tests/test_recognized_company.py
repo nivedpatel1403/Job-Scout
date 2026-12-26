@@ -482,3 +482,57 @@ def test_cli_zero_scanned_all_sources_down_exits_incomplete(tmp_path, monkeypatc
     assert "Scanned 0 postings" not in body
     assert "Sources: ATS boards (0) · Remotive (0)" in body
     assert "⚠️ All sources down" in body
+
+
+def test_prefilter_stats_out_reports_per_stage_drops():
+    jobs = [
+        _mk_job(job_id="1", company="Google", title="Backend Intern", location="Bengaluru", salary=None),
+        _mk_job(job_id="2", company="Google", title="Account Executive", location="Bengaluru", salary=None),
+        _mk_job(job_id="3", company="Google", title="Backend Intern", location="Berlin", salary=None),
+        _mk_job(job_id="4", company="RandomCo", title="Backend Intern", location="Bengaluru", salary=None),
+    ]
+    drops: dict[str, int] = {}
+    kept = prefilter(
+        jobs,
+        {
+            "include_titles": ["intern"],
+            "locations": ["bengaluru"],
+            "allow_remote": False,
+            "recognized_companies": ["Google"],
+        },
+        stats_out=drops,
+    )
+    assert [j.job_id for j in kept] == ["1"]
+    assert drops["title"] == 1
+    assert drops["location"] == 1
+    assert drops["unrecognized_no_pay"] == 1
+
+
+def test_digest_drop_counts_and_near_miss_url_sanitization():
+    near = [
+        Job(
+            job_id="nm:1", ats="greenhouse", company="Acme", title="SWE Intern",
+            location="Bengaluru", url="javascript:alert(1)", description="desc",
+            salary="₹25,000/mo", score=5.5, reason="Strong Python, verify graduation",
+        ),
+        Job(
+            job_id="nm:2", ats="lever", company="Beta", title="Backend Intern",
+            location="Remote", url="https://example.invalid/near", description="desc",
+            salary=None, score=5.2, reason="Close fit",
+        ),
+    ]
+    subj, html_doc = digest.build(
+        [],
+        scanned=100,
+        candidates=10,
+        stats={"tracked": 5, "applied": 0},
+        screened=10,
+        passed_filters=20,
+        drop_counts={"title": 50, "location": 30, "already_seen": 10},
+        near_misses=near,
+    )
+    assert subj.startswith("0 top matches, 2 near misses — ")
+    assert "Drops: title: 50 · location: 30 · already seen: 10" in html_doc
+    assert "Near misses (5.0–5.9)" in html_doc
+    assert "javascript:alert(1)" not in html_doc
+    assert 'href="https://example.invalid/near"' in html_doc

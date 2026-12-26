@@ -147,6 +147,10 @@ the end. Titles such as "intern" do not override a mandatory Master's/PhD or
 multiple years of research experience. Distinguish required from preferred
 qualifications. years_experience is work/internship experience, NOT years of
 university education. An expected graduation date is not a completed degree.
+An experience range starting at 0 (e.g., "0-1 years", "0-2 years", "0 to 2 years",
+"up to 2 years") has a 0-year minimum and is satisfied by 0 or 0.5 years of
+experience; never penalise or reject it for too few years. Evaluate any other
+skill, domain, or production requirement on that line separately.
 Do not infer college tier, work authorization, or full-time availability from
 skills, location, or graduation year. Unstated facts need verification.
 Reject explicit internship/start-date windows that have already ended,
@@ -172,6 +176,11 @@ an exact JD quote instead of requirement_id and check 2-4 decisive requirements.
 Generic Cybersecurity or Nmap exposure does NOT prove OWASP Top 10 or VAPT
 expertise. Generic ML/PyTorch experience does NOT establish LLM/RAG experience.
 Mark a compound requirement unknown if only part of it is supported.
+An experience range starting at 0 (e.g., "0-1 years", "0-2 years", "0 to 2 years",
+"up to 2 years") is satisfied by 0 or 0.5 years_experience; never mark it "gap"
+on the year count alone. If the same line includes other unproven clauses (e.g.,
+production web shipping or a named skill), mark it "unknown" rather than "gap"
+or "meets".
 Use education fact ids for education and university requirements;
 never compare them to years_experience. Missing candidate facts are unknown,
 not confirmed qualifications or proven failures. Ineligible means a stated
@@ -183,6 +192,37 @@ a conditional lead, not a confirmed match.
 
 EDUCATION_REQUIREMENT = re.compile(
     r"\b(university|degree|bachelor|master|ph\.?d|graduat\w*|student)\b", re.IGNORECASE)
+ZERO_TO_N_YEARS = re.compile(
+    r"(?<!\d)(?:0\s*(?:[-–—]|to)\s*(\d+(?:\.\d+)?)|\bup\s+to\s+(\d+(?:\.\d+)?))\+?\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+_YEARS_FILLER_WORDS = frozenset({
+    "of", "in", "with", "for", "a", "an", "the", "and", "or", "at", "least",
+    "relevant", "related", "work", "working", "industry", "professional",
+    "practical", "hands", "on", "experience", "exp", "years", "year", "yrs", "yr",
+    "minimum", "min", "total", "prior", "role", "field",
+})
+
+
+def _strip_zero_to_n_years_boilerplate(requirement: str) -> str:
+    text = ZERO_TO_N_YEARS.sub(" ", requirement)
+    words = [w for w in re.findall(r"[a-z0-9]+", text.casefold()) if w not in _YEARS_FILLER_WORDS]
+    return " ".join(words)
+
+
+def _profile_years_experience(profile: dict) -> float | None:
+    raw = profile.get("years_experience")
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw) if math.isfinite(float(raw)) else None
+    if isinstance(raw, str):
+        try:
+            value = float(raw.strip())
+            return value if math.isfinite(value) else None
+        except ValueError:
+            return None
+    return None
 
 
 def _normalize_quote(value: str) -> str:
@@ -220,6 +260,7 @@ def _assessment(result: dict, job: Job, profile: dict, jd_chars: int | None = No
     if not isinstance(evidence, list) or not evidence:
         raise ValueError("missing requirement evidence")
     checked = []
+    overrode_zero_years_gap = False
     desc = job.description[:jd_chars] if jd_chars else job.description
     requirements = extract_requirements(desc)
     facts = _profile_facts(profile)
@@ -272,6 +313,26 @@ def _assessment(result: dict, job: Job, profile: dict, jd_chars: int | None = No
         if verdict == "gap" and field not in {"education", "years_experience", "availability", "work_authorization"}:
             # A missing skill in a summary is not proof the candidate lacks it.
             verdict = "unknown"
+        zero_match = ZERO_TO_N_YEARS.search(requirement)
+        if verdict == "gap" and zero_match:
+            gap_fields = {f.strip() for f in field.split(",") if f.strip()}
+            has_non_years_hard_gap = bool(
+                (gap_fields & {"availability", "work_authorization"})
+                or ("education" in gap_fields and EDUCATION_REQUIREMENT.search(requirement))
+            )
+            if not has_non_years_hard_gap:
+                max_years = float(zero_match.group(1) or zero_match.group(2))
+                candidate_years = _profile_years_experience(profile)
+                has_extra_clauses = bool(_strip_zero_to_n_years_boilerplate(requirement))
+                if not has_extra_clauses and candidate_years is not None and 0 <= candidate_years <= max_years:
+                    verdict = "meets"
+                    overrode_zero_years_gap = True
+                    if not candidate:
+                        candidate = str(profile.get("years_experience"))
+                        if field == "unstated":
+                            field = "years_experience"
+                else:
+                    verdict = "unknown"
         # These specific requirements cannot be established by a broad field
         # label such as Cybersecurity, AI, or a list of unrelated tools.
         specialized = (r"\bowasp\b", r"\bvapt\b", r"\bctfs?\b", r"\bbug bounty\b",
@@ -290,7 +351,7 @@ def _assessment(result: dict, job: Job, profile: dict, jd_chars: int | None = No
         eligibility = "ineligible"
     elif any(e["verdict"] == "unknown" for e in checked):
         eligibility = "uncertain"
-    elif eligibility == "ineligible":
+    elif eligibility == "ineligible" and not overrode_zero_years_gap:
         raise ValueError("ineligibility needs evidence of an unmet requirement")
     else:
         eligibility = "eligible"

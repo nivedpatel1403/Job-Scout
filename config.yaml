@@ -87,6 +87,8 @@ screen_jd_chars: 12000    # include requirements after the company introduction
 screen_require_evidence: true  # validate quoted JD/profile evidence before ranking
 draft_jd_chars: 12000     # same complete requirements context for drafting
 score_threshold: 6.0      # below this, no draft and no digest slot
+near_miss_threshold: 5.0  # links-only section for 5.0-5.9 (no drafting)
+max_near_misses: 10       # cap near-miss links per digest
 max_per_digest: 10        # hard cap on expensive draft calls per run
 
 # --- paths ------------------------------------------------------------------

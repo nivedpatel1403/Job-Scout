@@ -129,14 +129,16 @@ class Store:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         cols = ["first_seen", "company", "title", "location", "score",
-                "reason", "applied", "applied_on", "url"]
+                "emailed", "reason", "applied", "applied_on", "url"]
         with path.open("w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=["job_id"] + cols, extrasaction="ignore")
             w.writeheader()
             for jid, row in sorted(self.data.items(),
                                    key=lambda kv: (kv[1].get("first_seen") or "") if isinstance(kv[1], dict) else "",
                                    reverse=True):
-                w.writerow({"job_id": jid, **(row if isinstance(row, dict) else {})})
+                normalized = dict(row) if isinstance(row, dict) else {}
+                normalized["emailed"] = bool(normalized.get("emailed"))
+                w.writerow({"job_id": jid, **normalized})
         return path
 
     def save(self) -> None:

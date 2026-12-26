@@ -74,3 +74,25 @@ def test_concurrent_store_merge(tmp_path):
     assert "test:3" in final_store.data
     assert final_store.data["test:1"]["applied"] is True
     assert final_store.data["test:2"]["emailed"] is True
+
+
+def test_export_csv_includes_emailed_column(tmp_path):
+    import csv
+    from jobhunt.fetch import Job
+
+    store = Store(tmp_path / "seen.json")
+    j_emailed = Job(job_id="test:1", ats="greenhouse", company="Acme",
+                    title="Backend Intern", location="Bengaluru",
+                    url="https://example.invalid/1", description="d", score=8.0, reason="fit")
+    j_preview = Job(job_id="test:2", ats="lever", company="Beta",
+                    title="SWE Intern", location="Bengaluru",
+                    url="https://example.invalid/2", description="d", score=6.0, reason="near")
+    store.record([j_emailed], emailed=True)
+    store.record([j_preview], emailed=False)
+
+    csv_path = store.export_csv(tmp_path / "out" / "tracker.csv")
+    with csv_path.open(encoding="utf-8") as fh:
+        rows = {row["job_id"]: row for row in csv.DictReader(fh)}
+
+    assert rows["test:1"]["emailed"] == "True"
+    assert rows["test:2"]["emailed"] == "False"

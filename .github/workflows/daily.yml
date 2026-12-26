@@ -12,6 +12,10 @@ on:
         description: "Skip the email, just build the digest artifact"
         type: boolean
         default: false
+      refresh:
+        description: "Re-evaluate unseen or never-emailed backlog jobs (--refresh)"
+        type: boolean
+        default: false
 
 # Two runs sharing one dedupe store would race. Queue them instead.
 concurrency:
@@ -85,11 +89,14 @@ jobs:
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
         run: |
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            python -m jobhunt run
-          else
-            python -m jobhunt run --send
+          flags=""
+          if [ "${{ inputs.dry_run }}" != "true" ]; then
+            flags="$flags --send"
           fi
+          if [ "${{ inputs.refresh }}" = "true" ]; then
+            flags="$flags --refresh"
+          fi
+          python -m jobhunt run $flags
 
       - name: Upload digest
         if: always()

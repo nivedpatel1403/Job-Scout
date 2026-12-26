@@ -223,16 +223,105 @@ def _card(j: Job) -> str:
 </div>"""
 
 
+_DROP_LABELS = (
+    ("title", "title"),
+    ("location", "location"),
+    ("age", "age"),
+    ("stipend", "stipend"),
+    ("annual_low", "annual low"),
+    ("unrecognized_no_pay", "unrecognized no pay"),
+    ("deduped", "deduped"),
+    ("already_seen", "already seen"),
+    ("limited", "limit cap"),
+    ("screening_failed", "screen failed"),
+    ("below_cutoff", "below cutoff"),
+    ("near_misses", "near misses"),
+    ("overflow", "overflow"),
+    ("draft_failed", "draft failed"),
+)
+
+
+def _format_drop_counts(drop_counts: dict[str, int] | None) -> str:
+    if not isinstance(drop_counts, dict):
+        return ""
+    parts: list[str] = []
+    seen_keys: set[str] = set()
+    for key, label in _DROP_LABELS:
+        seen_keys.add(key)
+        val = drop_counts.get(key, 0)
+        if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+            parts.append(f"{label}: {val}")
+    for key, val in drop_counts.items():
+        if key in seen_keys:
+            continue
+        if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+            parts.append(f"{str(key).replace('_', ' ')}: {val}")
+    text = " · ".join(parts) if parts else "none"
+    return f'<div style="margin-top:4px;color:{MUTED};font-size:12px;">Drops: {html.escape(text)}</div>'
+
+
+def _near_misses_section(near_misses: list[Job] | None) -> str:
+    if not near_misses:
+        return ""
+    rows: list[str] = []
+    for j in near_misses:
+        title = (str(j.title).strip() if j.title is not None else "") or "Untitled"
+        company = (str(j.company).strip() if j.company is not None else "") or "—"
+        location = (str(j.location).strip() if j.location is not None else "") or ""
+        salary = (str(j.salary).strip() if j.salary is not None else "") or ""
+        reason = (str(j.reason).strip() if j.reason is not None else "") or ""
+        url = _safe_http_url(j.url)
+        title_html = html.escape(title)
+        if url:
+            title_html = (
+                f'<a href="{html.escape(url)}" style="color:{ACCENT};text-decoration:none;'
+                f'font-weight:600;">{title_html}</a>'
+            )
+        meta_parts = [company]
+        if location:
+            meta_parts.append(location)
+        if salary:
+            meta_parts.append(salary)
+        meta_html = html.escape(" · ".join(meta_parts))
+        reason_html = (
+            f'<div style="color:{MUTED};font-size:12px;margin-top:3px;line-height:1.4;">'
+            f'{html.escape(reason)}</div>'
+        ) if reason else ""
+        rows.append(
+            f'<div style="padding:10px 0;border-top:1px solid {LINE};">'
+            f'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">'
+            f'<div style="font-size:14px;color:{TEXT};">{title_html}'
+            f'<div style="color:{MUTED};font-size:12px;margin-top:2px;">{meta_html}</div>'
+            f'{reason_html}</div>'
+            f'<div style="flex-shrink:0;">{_badge(j.score)}</div>'
+            f'</div></div>'
+        )
+    return (
+        f'<div style="background:{CARD};border:1px solid {LINE};border-radius:12px;'
+        f'padding:16px 18px;margin-top:16px;">'
+        f'<div style="color:{TEXT};font-size:15px;font-weight:700;">Near misses (5.0–5.9)</div>'
+        f'<div style="color:{MUTED};font-size:12px;margin:2px 0 8px 0;">'
+        f'Links only — no application kit drafted.</div>'
+        f'{"".join(rows)}</div>'
+    )
+
+
 def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
           screened: int | None = None, passed_filters: int | None = None,
           source_counts: dict | None = None,
-          screening_failures: int = 0) -> tuple[str, str]:
+          screening_failures: int = 0,
+          drop_counts: dict[str, int] | None = None,
+          near_misses: list[Job] | None = None) -> tuple[str, str]:
     today = datetime.now(timezone.utc).strftime("%d %b %Y")
     outage = has_http_failure(source_counts)
     screening_incomplete = screening_failures > 0
-    subject = (f"Search incomplete — {today}" if outage or screening_incomplete else
-               f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} worth your time — {today}"
-               if jobs else f"No new matches today — {today}")
+    near_list = list(near_misses or [])
+    subject = (
+        f"Search incomplete — {today}" if outage or screening_incomplete else
+        f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} worth your time — {today}" if jobs else
+        f"0 top matches, {len(near_list)} near miss{'es' if len(near_list) != 1 else ''} — {today}"
+        if near_list else f"No new matches today — {today}"
+    )
 
     source_summary, warnings = _format_source_stats(source_counts)
     source_lines_html = ""
@@ -240,9 +329,11 @@ def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
         source_lines_html += f'<div style="margin-top:4px;">{source_summary}</div>'
     for w in warnings:
         source_lines_html += f'<div style="color:#d29922;margin-top:3px;">⚠️ {html.escape(w)}</div>'
+    drops_html = _format_drop_counts(drop_counts)
+    near_html = _near_misses_section(near_list)
 
     if jobs:
-        body = _quick_scan(jobs) + "".join(_card(j) for j in jobs)
+        body = _quick_scan(jobs) + "".join(_card(j) for j in jobs) + near_html
         if outage:
             body = (
                 f'<div style="background:{CARD};border:1px solid #d29922;border-radius:12px;'
@@ -272,18 +363,24 @@ def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
             )
         if incomplete_messages:
             empty_message = " ".join(incomplete_messages)
+        elif near_list:
+            empty_message = (
+                f"Scanned {scanned} postings; 0 cleared the shortlist threshold today. "
+                f"See {len(near_list)} near miss{'es' if len(near_list) != 1 else ''} below."
+            )
         else:
             empty_message = (
                 f"Scanned {scanned} postings, no new matches in this run. Review your filters or use a refresh "
                 "to reconsider previously reviewed jobs."
             )
+        empty_meta_html = source_lines_html + drops_html
         empty_source_html = (
             f'<div style="margin-top:12px;padding-top:12px;border-top:1px solid {LINE};'
-            f'font-size:13px;">{source_lines_html}</div>'
-        ) if source_lines_html else ""
+            f'font-size:13px;">{empty_meta_html}</div>'
+        ) if empty_meta_html else ""
         body = (f'<div style="background:{CARD};border:1px solid {LINE};border-radius:12px;'
                 f'padding:24px;color:{MUTED};font-size:14px;">{html.escape(empty_message)}'
-                f'{empty_source_html}</div>')
+                f'{empty_source_html}</div>{near_html}')
 
     passed = candidates if passed_filters is None else passed_filters
     progress = f"{passed} passed filters · {candidates} available for review"
@@ -301,6 +398,7 @@ font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
     {len(jobs)} made the cut<br>
     tracker before this run: {stats_safe.get('tracked', 0)} reviewed · {stats_safe.get('applied', 0)} applied
     {source_lines_html}
+    {drops_html}
   </div>
   {body}
   <div style="color:{MUTED};font-size:11px;line-height:1.6;margin-top:18px;

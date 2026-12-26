@@ -421,3 +421,113 @@ def test_both_stages_ask_for_json_mode_and_leave_room_for_thinking():
 def test_providers_without_document_support_say_so():
     with pytest.raises(providers.UnsupportedDocument):
         providers.GroqProvider().complete_document("m", "prompt", b"%PDF", 100)
+
+
+# ------------------------------------------------------- 0-N years rule ----
+
+def test_zero_to_n_years_rule_is_in_prompts():
+    assert "0-2 years" in llm.SCREEN_SYSTEM
+    assert "0-2 years" in llm.EVIDENCE_PROMPT
+    assert "up to 2 years" in llm.SCREEN_SYSTEM.lower()
+    assert "up to 2 years" in llm.EVIDENCE_PROMPT.lower()
+
+
+def test_zero_to_n_years_pure_line_becomes_meets_for_entry_candidate():
+    profile = {
+        "core_skills": ["Python"],
+        "years_experience": 0.5,
+        "education": "B.Tech CS (2026)",
+    }
+    job = make_jobs(1, desc="Requirements\n- 0-2 years of experience\n")[0]
+    assessment = llm._assessment(
+        {
+            "eligibility": "ineligible",
+            "evidence": [
+                {
+                    "requirement_id": 0,
+                    "candidate_fact_ids": ["years_experience:0"],
+                    "verdict": "gap",
+                }
+            ],
+        },
+        job,
+        profile,
+    )
+    assert assessment["evidence"][0]["verdict"] == "meets"
+    assert assessment["eligibility"] == "eligible"
+
+
+def test_zero_to_n_years_mixed_line_becomes_unknown_not_gap():
+    profile = {
+        "core_skills": ["TypeScript", "React"],
+        "years_experience": 0.5,
+        "education": "B.Tech CS (2026)",
+    }
+    desc = (
+        "Requirements\n"
+        "- 0-2 years of building and shipping web products in production\n"
+    )
+    job = make_jobs(1, desc=desc)[0]
+    assessment = llm._assessment(
+        {
+            "eligibility": "ineligible",
+            "evidence": [
+                {
+                    "requirement_id": 0,
+                    "candidate_fact_ids": ["years_experience:0"],
+                    "verdict": "gap",
+                }
+            ],
+        },
+        job,
+        profile,
+    )
+    assert assessment["evidence"][0]["verdict"] == "unknown"
+    assert assessment["eligibility"] == "uncertain"
+
+
+def test_ten_to_twelve_years_not_treated_as_zero_to_n():
+    profile = {"core_skills": ["Python"], "years_experience": 0.5}
+    job = make_jobs(1, desc="Requirements\n- 10-12 years of experience\n")[0]
+    assessment = llm._assessment(
+        {
+            "eligibility": "ineligible",
+            "evidence": [
+                {
+                    "requirement_id": 0,
+                    "candidate_fact_ids": ["years_experience:0"],
+                    "verdict": "gap",
+                }
+            ],
+        },
+        job,
+        profile,
+    )
+    assert assessment["evidence"][0]["verdict"] == "gap"
+    assert assessment["eligibility"] == "ineligible"
+
+
+def test_compound_education_gap_with_zero_to_n_years_stays_gap():
+    profile = {
+        "core_skills": ["Python"],
+        "years_experience": 0.5,
+        "education": "B.Tech CS",
+    }
+    desc = "Requirements\n- PhD degree required and 0-2 years of experience\n"
+    job = make_jobs(1, desc=desc)[0]
+    assessment = llm._assessment(
+        {
+            "eligibility": "ineligible",
+            "evidence": [
+                {
+                    "requirement_id": 0,
+                    "candidate_fact_ids": ["education:0"],
+                    "verdict": "gap",
+                }
+            ],
+        },
+        job,
+        profile,
+    )
+    assert assessment["evidence"][0]["verdict"] == "gap"
+    assert assessment["eligibility"] == "ineligible"

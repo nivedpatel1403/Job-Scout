@@ -671,7 +671,7 @@ def _matches_any_location(value: str, patterns: list[str]) -> bool:
     )
 
 
-def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
+def prefilter(jobs: list[Job], cfg: dict, *, stats_out: dict[str, int] | None = None) -> list[Job]:
     inc = cfg.get("include_titles") or [r"."]
     exc = cfg.get("exclude_titles") or []
     locs = [l.lower() for l in (cfg.get("locations") or [])]
@@ -817,4 +817,7 @@ def prefilter(jobs: list[Job], cfg: dict) -> list[Job]:
     if "unrecognized_no_pay" in stats:
         drop_info += f" unrecognized_no_pay={stats['unrecognized_no_pay']}"
     print(f"  prefilter: {len(jobs)} -> {len(kept)} (dropped {drop_info})")
+    if stats_out is not None:
+        stats_out.clear()
+        stats_out.update(stats)
     return kept
