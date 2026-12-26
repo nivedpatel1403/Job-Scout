@@ -11,9 +11,9 @@ Job Scout polls public ATS APIs and no-key job feeds, filters postings before sp
 
 [Quick start](#quick-start) · [Architecture](#architecture) · [Providers & CI Sync](#providers--encrypted-ci-sync) · [Verification](#verification-and-current-limits) · [Setup Guide](SETUP.md)
 
-![Job Scout Dashboard in Dark Mode showing sample pipeline funnel metrics and ranked entry-level matches](design/screenshots/dashboard-dark-mirror.png)
+![Job Scout Dashboard in Light Mode showing sample pipeline funnel metrics and ranked entry-level matches](design/screenshots/dashboard-light-mirror.png)
 
-*The local React dashboard (`1440×900`) rendered with offline sample data. Real local mode reads your `profile.json`, `config.yaml`, `companies.yaml`, and `seen.json` with zero secrets or profile data stored in `localStorage`.*
+*The local React dashboard (`1440×900`) in Light mode rendered with offline sample data. Real local mode reads your `profile.json`, `config.yaml`, `companies.yaml`, and `seen.json` with zero secrets or profile data stored in `localStorage`.*
 
 ---
 
@@ -96,11 +96,11 @@ flowchart TD
 
 ---
 
-## Light & Dark Themes
+## Dark & Light Themes
 
-![Job Scout Dashboard in Light Mode](design/screenshots/dashboard-light-mirror.png)
+![Job Scout Dashboard in Dark Mode](design/screenshots/dashboard-dark-mirror.png)
 
-*Light mode mirrors the Dark surface hierarchy with frosted sage glassmorphism, soft raised elevation, and WCAG-readable contrast (`jobscout_theme` in `localStorage`).*
+*Dark mode mirrors the Light surface hierarchy with near-black sage glassmorphism, soft raised elevation, and WCAG-readable contrast (`jobscout_theme` in `localStorage`).*
 
 ---
 
