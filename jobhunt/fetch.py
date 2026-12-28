@@ -417,7 +417,7 @@ def _max_age_cfg(cfg: Any) -> int | None:
 
 
 # --------------------------------------------------------------------------
-# Extra ATS parsers (Workable, SmartRecruiters, Recruitee).
+# Extra ATS parsers (Workable, SmartRecruiters, Recruitee, Rippling).
 # --------------------------------------------------------------------------
 
 def parse_workable(slug: str, company: str, body: Any) -> list[Job]:
@@ -639,6 +639,127 @@ def parse_recruitee(slug: str, company: str, body: Any) -> list[Job]:
     return out
 
 
+def _rippling_location(j: dict) -> str:
+    parts: list[str] = []
+    locs = j.get("workLocations")
+    if isinstance(locs, list):
+        for loc in locs:
+            if isinstance(loc, str) and loc.strip():
+                parts.append(loc.strip())
+            elif isinstance(loc, dict):
+                txt = _as_str(loc.get("label")) or _as_str(loc.get("name")) or _as_str(loc.get("id"))
+                if txt:
+                    parts.append(txt)
+    if not parts:
+        wl = j.get("workLocation")
+        if isinstance(wl, dict):
+            txt = _as_str(wl.get("label")) or _as_str(wl.get("name")) or _as_str(wl.get("id"))
+            if txt:
+                parts.append(txt)
+        elif isinstance(wl, str) and wl.strip():
+            parts.append(wl.strip())
+    deduped = list(dict.fromkeys(parts))
+    return _normalize_remote_location(
+        ", ".join(deduped),
+        is_remote=bool(j.get("remote") or j.get("isRemote")),
+    )
+
+
+def _rippling_description(j: dict) -> str:
+    desc = j.get("description")
+    if isinstance(desc, str):
+        return strip_html(desc)
+    if not isinstance(desc, dict):
+        return ""
+    chunks: list[str] = []
+    seen_keys: set[str] = set()
+    for key in ("role", "responsibilities", "qualifications", "requirements", "company"):
+        if key in desc:
+            seen_keys.add(key)
+            txt = strip_html(desc.get(key))
+            if txt:
+                chunks.append(txt)
+    for key, val in desc.items():
+        if key in seen_keys:
+            continue
+        txt = strip_html(val)
+        if txt:
+            chunks.append(txt)
+    return "\n\n".join(chunks).strip()
+
+
+def _rippling_employment_type(j: dict) -> str | None:
+    emp = j.get("employmentType")
+    if isinstance(emp, dict):
+        return _as_str(emp.get("id")) or _as_str(emp.get("label")) or _as_str(emp.get("name")) or None
+    if isinstance(emp, str):
+        return _as_str(emp) or None
+    return None
+
+
+def _rippling_salary(j: dict) -> str | None:
+    raw_pay = j.get("payRangeDetails")
+    items = [raw_pay] if isinstance(raw_pay, dict) else (raw_pay if isinstance(raw_pay, list) else [])
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        explicit = _as_str(item.get("label")) or _as_str(item.get("formatted"))
+        if explicit:
+            return explicit
+        smin = next((item.get(k) for k in ("rangeStart", "min", "minAmount") if item.get(k) is not None), None)
+        smax = next((item.get(k) for k in ("rangeEnd", "max", "maxAmount") if item.get(k) is not None), None)
+        formatted = _format_salary(
+            smin,
+            smax,
+            item.get("currency"),
+            item.get("frequency") or item.get("interval") or item.get("period"),
+        )
+        if formatted:
+            return formatted
+    return _as_str(j.get("salary")) or None
+
+
+def parse_rippling(slug: str, company: str, body: Any) -> list[Job]:
+    """Parse Rippling's public ATS board list or job payload."""
+    out: list[Job] = []
+    if isinstance(body, list):
+        items = body
+    elif isinstance(body, dict):
+        items = body.get("jobs") or []
+    else:
+        return out
+    if not isinstance(items, list):
+        return out
+    slug_str = _as_str(slug)
+    for j in items:
+        if not isinstance(j, dict):
+            continue
+        if j.get("unlistedFromSearch") is True:
+            continue
+        jid = j.get("uuid") if j.get("uuid") is not None else j.get("id")
+        if jid is None or str(jid).strip() == "":
+            continue
+        jid_str = str(jid).strip()
+        comp_name = _as_str(company) or _as_str(j.get("companyName")) or slug_str
+        default_url = f"https://ats.rippling.com/{slug_str}/jobs/{jid_str}" if slug_str else ""
+        url = _as_str(j.get("url")) or _as_str(j.get("applyUrl")) or default_url
+        out.append(Job(
+            job_id=f"rippling:{slug_str}:{jid_str}",
+            ats="rippling",
+            company=comp_name,
+            title=_as_str(j.get("name")) or _as_str(j.get("title")),
+            location=_rippling_location(j),
+            url=url,
+            description=_rippling_description(j),
+            posted_at=_normalize_posted_at(
+                j.get("createdOn") or j.get("publishedAt") or j.get("updatedOn")
+            ),
+            salary=_rippling_salary(j),
+            employment_type=_rippling_employment_type(j),
+        ))
+    return out
+
+
 # --------------------------------------------------------------------------
 # Public feed parsers (Remotive, Himalayas, Arbeitnow).
 # --------------------------------------------------------------------------
@@ -789,6 +910,7 @@ ENDPOINTS = {
     "workable":        ("https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true", parse_workable),
     "smartrecruiters": ("https://api.smartrecruiters.com/v1/companies/{slug}/postings", parse_smartrecruiters),
     "recruitee":       ("https://{slug}.recruitee.com/api/offers/", parse_recruitee),
+    "rippling":        ("https://api.rippling.com/platform/api/ats/v1/board/{slug}/jobs", parse_rippling),
 }
 
 
@@ -801,14 +923,14 @@ def enabled_ats(sources: Any) -> set[str]:
     extra_cfg = sources.get("extra_ats")
     if isinstance(extra_cfg, dict):
         allowed.update(
-            ats for ats in ("workable", "smartrecruiters", "recruitee")
+            ats for ats in ("workable", "smartrecruiters", "recruitee", "rippling")
             if extra_cfg.get(ats)
         )
     return allowed & set(ENDPOINTS)
 
 
 def _valid_response_envelope(source: str, body: Any) -> bool:
-    if source == "lever" and isinstance(body, list):
+    if source in {"lever", "rippling"} and isinstance(body, list):
         return True
     if source == "workable" and isinstance(body, dict):
         return isinstance(body.get("results"), list) or isinstance(body.get("jobs"), list)
@@ -871,15 +993,68 @@ def _hydrate_smartrecruiters_detail(
         _warn(f"smartrecruiters/{slug}/{jid} details -> {type(e).__name__}", warnings)
 
 
+def _hydrate_rippling_detail(
+    slug: str,
+    jid: str,
+    job: Job,
+    sess: Any,
+    warnings: list[str] | None,
+) -> None:
+    """Populate description, date, locations, pay, and URL from Rippling's detail endpoint."""
+    try:
+        detail_url = (
+            f"https://api.rippling.com/platform/api/ats/v1/board/"
+            f"{quote(slug, safe='')}/jobs/{quote(jid, safe='')}"
+        )
+        dr = sess.get(
+            detail_url, headers=UA, timeout=TIMEOUT,
+            allow_redirects=False,
+        )
+        try:
+            if dr.status_code == 200:
+                detail = dr.json()
+                if isinstance(detail, dict):
+                    job.description = _rippling_description(detail) or job.description
+                    if not job.posted_at:
+                        job.posted_at = _normalize_posted_at(
+                            detail.get("createdOn") or detail.get("publishedAt") or detail.get("updatedOn")
+                        )
+                    if not job.salary:
+                        job.salary = _rippling_salary(detail)
+                    if not job.employment_type:
+                        job.employment_type = _rippling_employment_type(detail)
+                    detail_loc = _rippling_location(detail)
+                    if detail_loc and (not job.location or len(detail_loc) > len(job.location)):
+                        job.location = detail_loc
+                    job.url = (
+                        _as_str(detail.get("url"))
+                        or _as_str(detail.get("applyUrl"))
+                        or job.url
+                    )
+            else:
+                _warn(
+                    f"rippling/{slug}/{jid} details -> HTTP {dr.status_code}",
+                    warnings,
+                )
+        finally:
+            dr.close()
+    except Exception as e:
+        _warn(f"rippling/{slug}/{jid} details -> {type(e).__name__}", warnings)
+
+
 def hydrate_missing_descriptions(
     jobs: Iterable[Job],
     session: requests.Session | None = None,
     warnings: list[str] | None = None,
 ) -> None:
-    """Fetch full details for surviving SmartRecruiters jobs beyond max_details."""
+    """Fetch full details for surviving SmartRecruiters or Rippling jobs beyond max_details."""
+    hydrators = {
+        "smartrecruiters": _hydrate_smartrecruiters_detail,
+        "rippling": _hydrate_rippling_detail,
+    }
     pending = [
         j for j in jobs
-        if j.ats == "smartrecruiters" and not (j.description and j.description.strip())
+        if j.ats in hydrators and not (j.description and j.description.strip())
     ]
     if not pending:
         return
@@ -890,10 +1065,67 @@ def hydrate_missing_descriptions(
             parts = job.job_id.split(":", 2)
             if len(parts) != 3 or not parts[1] or not parts[2]:
                 continue
-            _hydrate_smartrecruiters_detail(parts[1], parts[2], job, sess, warnings)
+            hydrators[job.ats](parts[1], parts[2], job, sess, warnings)
     finally:
         if own_session:
             sess.close()
+
+
+def _parse_json_response(
+    r: Any,
+    label: str,
+    warnings: list[str] | None,
+) -> tuple[bool, Any]:
+    """Decode a JSON response or record a clear non-JSON warning."""
+    try:
+        return True, r.json()
+    except ValueError:
+        _warn(f"{label} -> non-JSON response (HTTP {r.status_code})", warnings)
+        return False, None
+
+
+def _fetch_rippling_board(
+    slug: str,
+    company: str | None,
+    sess: Any,
+    warnings: list[str] | None,
+    max_details: int = 50,
+) -> list[Job]:
+    """Fetch Rippling board list and hydrate job details up to max_details."""
+    url = ENDPOINTS["rippling"][0].format(slug=quote(slug, safe=""))
+    comp_name = company or slug
+    try:
+        r = _get_ats_board_with_retry(sess, url, f"rippling/{slug}")
+        try:
+            if r.status_code != 200:
+                _warn(f"rippling/{slug} -> HTTP {r.status_code}", warnings)
+                return []
+            ok, body = _parse_json_response(r, f"rippling/{slug}", warnings)
+            if not ok:
+                return []
+            if not _valid_response_envelope("rippling", body):
+                _warn(f"rippling/{slug} -> invalid response envelope", warnings)
+                return []
+            jobs = parse_rippling(slug, comp_name, body)
+        finally:
+            r.close()
+    except Exception as e:
+        _warn(f"rippling/{slug} -> {type(e).__name__}", warnings)
+        return []
+
+    details_fetched = 0
+    attempted_detail_ids: set[str] = set()
+    for job in jobs:
+        if job.description:
+            continue
+        jid = job.job_id.rsplit(":", 1)[-1]
+        if not jid or jid in attempted_detail_ids or details_fetched >= max_details:
+            continue
+        attempted_detail_ids.add(jid)
+        details_fetched += 1
+        _hydrate_rippling_detail(slug, jid, job, sess, warnings)
+
+    return jobs
 
 
 def _fetch_smartrecruiters_board(
@@ -925,7 +1157,9 @@ def _fetch_smartrecruiters_board(
                 if r.status_code != 200:
                     _warn(f"smartrecruiters/{slug} -> HTTP {r.status_code}", warnings)
                     break
-                body = r.json()
+                ok, body = _parse_json_response(r, f"smartrecruiters/{slug}", warnings)
+                if not ok:
+                    break
             finally:
                 r.close()
         except Exception as e:
@@ -988,6 +1222,8 @@ def fetch_board(ats: str, slug: str, company: str | None = None,
     sess = session or requests
     if ats == "smartrecruiters":
         return _fetch_smartrecruiters_board(slug, company, sess, warnings)
+    if ats == "rippling":
+        return _fetch_rippling_board(slug, company, sess, warnings)
     try:
         r = _get_ats_board_with_retry(
             sess, url_tpl.format(slug=slug), f"{ats}/{slug}",
@@ -996,7 +1232,9 @@ def fetch_board(ats: str, slug: str, company: str | None = None,
             if r.status_code != 200:
                 _warn(f"{ats}/{slug} -> HTTP {r.status_code}", warnings)
                 return []
-            body = r.json()
+            ok, body = _parse_json_response(r, f"{ats}/{slug}", warnings)
+            if not ok:
+                return []
             if not _valid_response_envelope(ats, body):
                 _warn(f"{ats}/{slug} -> invalid response envelope", warnings)
                 return []
@@ -1243,6 +1481,9 @@ def fetch_configured(cfg: dict, companies: list[dict]) -> tuple[list[Job], dict[
             ats_jobs = []
         all_jobs.extend(ats_jobs)
         source_counts["ats_boards"] = len(ats_jobs)
+        source_counts["ats_health"] = summarize_ats_health(
+            filtered_companies, warnings, ats_jobs,
+        )
 
     feeds_cfg = sources.get("feeds") or {}
     if not isinstance(feeds_cfg, dict):
@@ -1265,3 +1506,138 @@ def fetch_configured(cfg: dict, companies: list[dict]) -> tuple[list[Job], dict[
 
     source_counts["warnings"] = warnings
     return all_jobs, source_counts
+
+
+_BOARD_WARNING_RE = re.compile(r"^([a-z0-9_-]+)/([^/\s]+)\s*->", re.IGNORECASE)
+
+
+def summarize_ats_health(
+    companies: Iterable[dict],
+    warnings: Iterable[str],
+    jobs: Iterable[Job],
+) -> dict[str, Any]:
+    """Summarize per-ATS board success/failure counts without altering fetch_all's signature."""
+    by_ats: dict[str, dict[str, int]] = {}
+    configured_keys: set[tuple[str, str]] = set()
+    for c in companies:
+        if not isinstance(c, dict):
+            continue
+        ats = c.get("ats")
+        slug = c.get("slug")
+        if not isinstance(ats, str) or not isinstance(slug, str) or not slug.strip():
+            continue
+        ats_key = ats.strip().lower()
+        slug_key = slug.strip().lower()
+        configured_keys.add((ats_key, slug_key))
+        bucket = by_ats.setdefault(ats_key, {"configured": 0, "succeeded": 0, "failed": 0, "jobs": 0})
+        bucket["configured"] += 1
+
+    failed_keys: set[tuple[str, str]] = set()
+    for w in warnings or []:
+        if not isinstance(w, str):
+            continue
+        m = _BOARD_WARNING_RE.match(w.strip())
+        if not m:
+            continue
+        key = (m.group(1).lower(), m.group(2).lower())
+        if not configured_keys or key in configured_keys:
+            failed_keys.add(key)
+
+    for ats_key, _ in failed_keys:
+        if ats_key in by_ats:
+            by_ats[ats_key]["failed"] += 1
+
+    for j in jobs or []:
+        if isinstance(j, Job):
+            ats_key = j.ats.strip().lower()
+            if ats_key in by_ats:
+                by_ats[ats_key]["jobs"] += 1
+
+    total_cfg = 0
+    total_fail = 0
+    for bucket in by_ats.values():
+        bucket["failed"] = min(bucket["failed"], bucket["configured"])
+        bucket["succeeded"] = max(0, bucket["configured"] - bucket["failed"])
+        total_cfg += bucket["configured"]
+        total_fail += bucket["failed"]
+
+    return {
+        "configured": total_cfg,
+        "succeeded": max(0, total_cfg - total_fail),
+        "failed": total_fail,
+        "by_ats": by_ats,
+    }
+
+
+def _candidate_slugs(slug: str) -> list[str]:
+    base = slug.strip()
+    variants = [base]
+    if base.endswith("-careers") and len(base) > 8:
+        variants.append(base[:-8])
+    elif not base.endswith("-careers"):
+        variants.append(f"{base}-careers")
+    return list(dict.fromkeys(v for v in variants if v))
+
+
+def probe_company_boards(
+    companies: Iterable[dict],
+    *,
+    session: requests.Session | None = None,
+    discover: bool = True,
+    max_workers: int = 8,
+) -> list[dict[str, Any]]:
+    """Audit configured boards and optionally probe other ATS endpoints for broken/empty boards."""
+    comp_list = [
+        {
+            "ats": str(c.get("ats") or "").strip().lower(),
+            "slug": str(c.get("slug") or "").strip(),
+            "name": str(c.get("name") or c.get("slug") or "").strip(),
+        }
+        for c in (companies or [])
+        if isinstance(c, dict) and isinstance(c.get("ats"), str) and isinstance(c.get("slug"), str)
+    ]
+    if not comp_list:
+        return []
+
+    def _probe_one(entry: dict[str, str]) -> dict[str, Any]:
+        ats = entry["ats"]
+        slug = entry["slug"]
+        name = entry["name"]
+        board_warnings: list[str] = []
+        if ats not in ENDPOINTS:
+            return {**entry, "jobs": 0, "warnings": [f"unknown ATS: {ats}"], "suggestions": []}
+        got = fetch_board(ats, slug, name, session=session, warnings=board_warnings)
+        suggestions: list[dict[str, Any]] = []
+        if discover and (board_warnings or not got):
+            cand_slugs = _candidate_slugs(slug)
+            for alt_ats in ENDPOINTS:
+                for cand_slug in cand_slugs:
+                    if alt_ats == ats and cand_slug == slug:
+                        continue
+                    alt_warnings: list[str] = []
+                    alt_jobs = fetch_board(
+                        alt_ats, cand_slug, name, session=session, warnings=alt_warnings,
+                    )
+                    if alt_jobs and not alt_warnings:
+                        suggestions.append({
+                            "ats": alt_ats,
+                            "slug": cand_slug,
+                            "jobs": len(alt_jobs),
+                        })
+                        break
+        return {
+            **entry,
+            "jobs": len(got),
+            "warnings": board_warnings,
+            "suggestions": suggestions,
+        }
+
+    if session is not None or max_workers <= 1:
+        return [_probe_one(c) for c in comp_list]
+
+    results: list[dict[str, Any] | None] = [None] * len(comp_list)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        future_map = {executor.submit(_probe_one, c): idx for idx, c in enumerate(comp_list)}
+        for fut in concurrent.futures.as_completed(future_map):
+            results[future_map[fut]] = fut.result()
+    return [r for r in results if r is not None]

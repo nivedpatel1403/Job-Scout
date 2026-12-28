@@ -108,11 +108,12 @@ sources:
     himalayas: true
     arbeitnow: true
 
-  # Extra ATS boards (slugs added in companies.yaml with ats: workable|smartrecruiters|recruitee)
+  # Extra ATS boards (slugs added in companies.yaml with ats: workable|smartrecruiters|recruitee|rippling)
   extra_ats:
     workable: true
     smartrecruiters: true
     recruitee: true
+    rippling: true
 
 # Companies whose unstated-pay jobs we trust (supplement companies.yaml)
 recognized_companies:

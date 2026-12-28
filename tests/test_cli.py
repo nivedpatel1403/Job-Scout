@@ -454,6 +454,72 @@ def test_failed_email_exits_unsuccessfully_and_retries_shortlist(pipeline):
     assert provider.requested_ids.count("test:acme:1") == 1
 
 
+def test_cli_isolated_board_404_warns_without_exiting_one(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "profile.json").write_text('{"core_skills": ["Python"]}', encoding="utf-8")
+    (tmp_path / "companies.yaml").write_text(
+        "companies:\n  - name: Acme\n    ats: greenhouse\n    slug: acme\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({
+        "profile_file": "profile.json",
+        "companies_file": "companies.yaml",
+        "seen_file": "seen.json",
+        "digest_file": "out/digest.html",
+        "tracker_csv": "out/tracker.csv",
+        "sources": {"use_companies_file": True, "feeds": {"remotive": True}},
+    }), encoding="utf-8")
+
+    monkeypatch.setattr(cli, "fetch_configured", Mock(return_value=(
+        [], {"ats_boards": 1200, "remotive": 10, "warnings": ["greenhouse/stale -> HTTP 404"]},
+    )))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    mail = Mock()
+    monkeypatch.setattr(cli.mailer, "send", mail)
+
+    status = cli.main(["run", "--no-draft", "--send"])
+
+    assert status == 0
+    subject, body = mail.call_args.args
+    assert subject.startswith("No new matches today")
+    assert "Search incomplete" not in body
+    assert body.count("⚠️ greenhouse/stale -&gt; HTTP 404") == 1
+    out = capsys.readouterr().out
+    assert "! greenhouse/stale -> HTTP 404" in out
+    assert "::warning::greenhouse/stale -> HTTP 404" in out
+    assert "python -m jobhunt check-boards" in out
+
+
+def test_cli_check_boards_reports_suggestions_and_strict_exit(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "companies.yaml").write_text(
+        "companies:\n  - name: Enterpret\n    ats: greenhouse\n    slug: enterpret\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "config.yaml").write_text(
+        "companies_file: companies.yaml\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        cli,
+        "probe_company_boards",
+        Mock(return_value=[{
+            "ats": "greenhouse",
+            "slug": "enterpret",
+            "name": "Enterpret",
+            "jobs": 0,
+            "warnings": ["greenhouse/enterpret -> HTTP 404"],
+            "suggestions": [{"ats": "rippling", "slug": "enterpret-careers", "jobs": 12}],
+        }]),
+    )
+
+    assert cli.main(["check-boards"]) == 0
+    out = capsys.readouterr().out
+    assert "checked 1 boards: 0 healthy, 1 failed, 0 empty" in out
+    assert "-> try {ats: rippling, slug: enterpret-careers, name: Enterpret} (12 jobs)" in out
+    assert cli.main(["check-boards", "--strict"]) == 1
+
+
 @pytest.mark.parametrize("threshold", [0, 7])
 def test_failed_screening_is_retried_even_when_other_batches_succeed(pipeline, threshold):
     run, provider, mail = pipeline

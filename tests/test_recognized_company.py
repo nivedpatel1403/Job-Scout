@@ -364,12 +364,20 @@ def test_digest_zero_match_source_counts_and_backward_compatibility():
     source_counts = {
         "ats_boards": 42,
         "remotive": 8,
-        "warnings": ["SERPAPI_API_KEY missing, skipped"],
+        "warnings": ["SERPAPI_API_KEY missing, skipped", "SERPAPI_API_KEY missing, skipped"],
     }
-    subject, doc = digest.build([], scanned=50, candidates=0, stats={}, source_counts=source_counts)
+    subject, doc = digest.build(
+        [],
+        scanned=50,
+        candidates=0,
+        stats={},
+        source_counts=source_counts,
+        drop_counts={"title": 35, "location": 15},
+    )
     assert subject.startswith("No new matches today")
-    assert doc.count("Sources: ATS boards (42) · Remotive (8)") == 2  # header + empty card
-    assert doc.count("⚠️ SERPAPI_API_KEY missing, skipped") == 2
+    assert doc.count("Sources: ATS boards (42) · Remotive (8)") == 1
+    assert doc.count("⚠️ SERPAPI_API_KEY missing, skipped") == 1
+    assert doc.count("Drops: title: 35 · location: 15") == 1
 
     # source_counts=None preserves backward-compatible output without Sources/warnings lines.
     _, doc_legacy = digest.build([_mk_job(salary="₹30,000/mo", score=8.0)], 10, 2, {}, source_counts=None)
@@ -537,3 +545,157 @@ def test_digest_drop_counts_and_near_miss_url_sanitization():
     assert "Near misses (5.0–5.9)" in html_doc
     assert "javascript:alert(1)" not in html_doc
     assert 'href="https://example.invalid/near"' in html_doc
+
+
+def test_digest_isolated_board_404_warns_without_marking_search_incomplete():
+    counts = {
+        "ats_boards": 19212,
+        "remotive": 10,
+        "warnings": ["greenhouse/enterpret -> HTTP 404"],
+    }
+    assert digest.has_http_failure(counts) is False
+
+    subject, html_doc = digest.build(
+        [],
+        scanned=19222,
+        candidates=0,
+        stats={"tracked": 5, "applied": 0},
+        source_counts=counts,
+        drop_counts={"title": 19000, "location": 222},
+    )
+    assert subject.startswith("No new matches today")
+    assert "Search incomplete" not in html_doc
+    assert html_doc.count("⚠️ greenhouse/enterpret -&gt; HTTP 404") == 1
+    assert html_doc.count("Sources: ATS boards (19,212) · Remotive (10)") == 1
+    assert html_doc.count("Drops: title: 19000 · location: 222") == 1
+
+    # Isolated detail 404/410 with live ATS boards also warns cleanly without outage.
+    assert digest.has_http_failure({
+        "ats_boards": 500,
+        "warnings": ["smartrecruiters/coface/12345 details -> HTTP 410"],
+    }) is False
+
+
+@pytest.mark.parametrize("counts", [
+    {"ats_boards": 0, "warnings": ["greenhouse/enterpret -> HTTP 404"]},
+    {"warnings": ["greenhouse/enterpret -> HTTP 404"]},
+    {"ats_boards": 500, "warnings": ["Remotive -> HTTP 404"]},
+    {"ats_boards": 500, "warnings": ["greenhouse/enterpret -> HTTP 503"]},
+    {"ats_boards": 500, "warnings": [
+        "greenhouse/a -> HTTP 404",
+        "greenhouse/b -> HTTP 404",
+        "greenhouse/c -> HTTP 404",
+    ]},
+])
+def test_digest_total_outages_feed_404_and_widespread_404_still_fail(counts):
+    assert digest.has_http_failure(counts) is True
+    subject, html_doc = digest.build([], scanned=0, candidates=0, stats={}, source_counts=counts)
+    assert subject.startswith("Search incomplete")
+    assert "Search incomplete:" in html_doc
+
+
+def test_configured_companies_and_sources_remain_in_sync():
+    from jobhunt import fetch as fetch_mod
+
+    root = Path(__file__).resolve().parent.parent
+    cfg = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))
+    companies = yaml.safe_load((root / "companies.yaml").read_text(encoding="utf-8"))["companies"]
+
+    allowed = fetch_mod.enabled_ats(cfg["sources"])
+    seen_keys: set[tuple[str, str]] = set()
+    by_name: dict[str, dict] = {}
+    for entry in companies:
+        ats = entry["ats"]
+        slug = entry["slug"]
+        assert ats in fetch_mod.ENDPOINTS
+        assert ats in allowed, f"{ats} is used in companies.yaml but disabled in config.yaml"
+        assert isinstance(slug, str) and slug.strip()
+        assert isinstance(entry.get("name"), str) and entry["name"].strip()
+        key = (ats, slug.lower())
+        assert key not in seen_keys, f"Duplicate board entry: {key}"
+        seen_keys.add(key)
+        by_name[entry["name"].lower()] = entry
+
+    assert by_name["enterpret"]["ats"] == "rippling"
+    assert by_name["enterpret"]["slug"] == "enterpret-careers"
+
+
+def test_digest_ats_health_aware_permanent_board_failures():
+    # 3+ unrelated 404s out of 87 Greenhouse boards -> still healthy minority, no outage.
+    minority_counts = {
+        "ats_boards": 15000,
+        "ats_health": {
+            "configured": 88,
+            "succeeded": 85,
+            "failed": 3,
+            "by_ats": {
+                "greenhouse": {"configured": 87, "succeeded": 84, "failed": 3, "jobs": 14900},
+                "rippling": {"configured": 1, "succeeded": 1, "failed": 0, "jobs": 100},
+            },
+        },
+        "warnings": [
+            "greenhouse/a -> HTTP 404",
+            "greenhouse/b -> HTTP 404",
+            "greenhouse/c -> HTTP 404",
+        ],
+    }
+    assert digest.has_http_failure(minority_counts) is False
+    subj, html_doc = digest.build([], scanned=15000, candidates=0, stats={}, source_counts=minority_counts)
+    assert subj.startswith("No new matches today")
+    assert "python -m jobhunt check-boards" in html_doc
+
+    # 2/2 Greenhouse boards failing (succeeded == 0) -> provider outage even if Lever succeeded.
+    provider_outage = {
+        "ats_boards": 500,
+        "ats_health": {
+            "configured": 12,
+            "succeeded": 10,
+            "failed": 2,
+            "by_ats": {
+                "greenhouse": {"configured": 2, "succeeded": 0, "failed": 2, "jobs": 0},
+                "lever": {"configured": 10, "succeeded": 10, "failed": 0, "jobs": 500},
+            },
+        },
+        "warnings": ["greenhouse/a -> HTTP 404", "greenhouse/b -> HTTP 404"],
+    }
+    assert digest.has_http_failure(provider_outage) is True
+
+    # Multiple expired detail 404s on a live ATS provider never trigger Search incomplete.
+    detail_404s = {
+        "ats_boards": 500,
+        "ats_health": {
+            "configured": 2,
+            "succeeded": 2,
+            "failed": 0,
+            "by_ats": {"smartrecruiters": {"configured": 2, "succeeded": 2, "failed": 0, "jobs": 500}},
+        },
+        "warnings": [f"smartrecruiters/wise/{i} details -> HTTP 404" for i in range(5)],
+    }
+    assert digest.has_http_failure(detail_404s) is False
+
+    # Single non-JSON HTML landing page on healthy provider warns without outage; 0 succeeded fails.
+    html_single = {
+        "ats_boards": 300,
+        "ats_health": {
+            "configured": 3,
+            "succeeded": 2,
+            "failed": 1,
+            "by_ats": {"recruitee": {"configured": 3, "succeeded": 2, "failed": 1, "jobs": 300}},
+        },
+        "warnings": ["recruitee/stale -> non-JSON response (HTTP 200)"],
+    }
+    assert digest.has_http_failure(html_single) is False
+    html_all_dead = {
+        "ats_boards": 300,
+        "ats_health": {
+            "configured": 3,
+            "succeeded": 2,
+            "failed": 1,
+            "by_ats": {
+                "recruitee": {"configured": 1, "succeeded": 0, "failed": 1, "jobs": 0},
+                "greenhouse": {"configured": 2, "succeeded": 2, "failed": 0, "jobs": 300},
+            },
+        },
+        "warnings": ["recruitee/stale -> non-JSON response (HTTP 200)"],
+    }
+    assert digest.has_http_failure(html_all_dead) is True

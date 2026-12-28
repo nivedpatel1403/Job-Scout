@@ -133,6 +133,30 @@ def _quick_scan(jobs: list[Job]) -> str:
     )
 
 
+def _normalize_warnings(source_counts: dict | None) -> list[str]:
+    if not isinstance(source_counts, dict):
+        return []
+    raw_warnings = source_counts.get("warnings")
+    if isinstance(raw_warnings, str):
+        items = [raw_warnings]
+    elif isinstance(raw_warnings, (list, tuple)):
+        items = list(raw_warnings)
+    elif isinstance(raw_warnings, (set, frozenset)):
+        items = sorted((str(w) for w in raw_warnings if w is not None))
+    else:
+        return []
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for w in items:
+        if not isinstance(w, str) and w is None:
+            continue
+        text = str(w).strip()
+        if text and text not in seen:
+            seen.add(text)
+            deduped.append(text)
+    return deduped
+
+
 def _format_source_stats(source_counts: dict | None) -> tuple[str, list[str]]:
     if not isinstance(source_counts, dict):
         return "", []
@@ -144,12 +168,7 @@ def _format_source_stats(source_counts: dict | None) -> tuple[str, list[str]]:
             key = str(k)
             label = _SOURCE_LABELS.get(key) or key.replace("_", " ").strip().title()
             parts.append(f"{html.escape(label)} ({v:,})")
-    raw_warnings = source_counts.get("warnings")
-    warnings: list[str] = []
-    if isinstance(raw_warnings, (list, tuple)):
-        warnings = [str(w).strip() for w in raw_warnings if w is not None and str(w).strip()]
-    elif isinstance(raw_warnings, str) and raw_warnings.strip():
-        warnings = [raw_warnings.strip()]
+    warnings = _normalize_warnings(source_counts)
     summary = f"Sources: {' · '.join(parts)}" if parts else ""
     return summary, warnings
 
@@ -362,6 +381,12 @@ def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
         source_lines_html += f'<div style="margin-top:4px;">{source_summary}</div>'
     for w in warnings:
         source_lines_html += f'<div style="color:#d29922;margin-top:3px;">⚠️ {html.escape(w)}</div>'
+    if not outage and any(is_permanent_board_warning(w) for w in warnings):
+        source_lines_html += (
+            f'<div style="color:{MUTED};font-size:12px;margin-top:3px;">'
+            'Tip: run <code>python -m jobhunt check-boards</code> to probe moved or stale boards.'
+            '</div>'
+        )
     drops_html = _format_drop_counts(drop_counts)
     near_html = _near_misses_section(near_list)
 
@@ -406,14 +431,9 @@ def build(jobs: list[Job], scanned: int, candidates: int, stats: dict, *,
                 f"Scanned {scanned} postings, no new matches in this run. Review your filters or use a refresh "
                 "to reconsider previously reviewed jobs."
             )
-        empty_meta_html = source_lines_html + drops_html
-        empty_source_html = (
-            f'<div style="margin-top:12px;padding-top:12px;border-top:1px solid {LINE};'
-            f'font-size:13px;">{empty_meta_html}</div>'
-        ) if empty_meta_html else ""
         body = (f'<div style="background:{CARD};border:1px solid {LINE};border-radius:12px;'
                 f'padding:24px;color:{MUTED};font-size:14px;">{html.escape(empty_message)}'
-                f'{empty_source_html}</div>{near_html}')
+                f'</div>{near_html}')
 
     passed = candidates if passed_filters is None else passed_filters
     progress = f"{passed} passed filters · {candidates} available for review"
@@ -443,21 +463,58 @@ font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
     return subject, html_doc
 
 
+_BOARD_PERMANENT_GONE_RE = re.compile(
+    r"^([a-z0-9_-]+)/([^/\s]+)\s*->\s*(?:HTTP\s+(?:404|410)\b|non-JSON response\b)",
+    re.IGNORECASE,
+)
+_DETAIL_PERMANENT_GONE_RE = re.compile(
+    r"^([a-z0-9_-]+)/[^\s]+\s+details\s*->\s*HTTP\s+(?:404|410)\b",
+    re.IGNORECASE,
+)
+
+
+def is_permanent_board_warning(warning: Any) -> bool:
+    return isinstance(warning, str) and bool(_BOARD_PERMANENT_GONE_RE.match(warning.strip()))
+
+
 def has_http_failure(source_counts: dict | None) -> bool:
-    if not isinstance(source_counts, dict):
+    warnings = _normalize_warnings(source_counts)
+    if not warnings:
         return False
-    raw_warnings = source_counts.get("warnings")
-    if isinstance(raw_warnings, str):
-        warnings = [raw_warnings]
-    elif isinstance(raw_warnings, (list, tuple, set, frozenset)):
-        warnings = raw_warnings
-    else:
-        return False
-    return any(
-        isinstance(warning, str) and (
+    ats_boards = source_counts.get("ats_boards") if isinstance(source_counts, dict) else None
+    has_live_ats = isinstance(ats_boards, int) and not isinstance(ats_boards, bool) and ats_boards > 0
+    ats_health = source_counts.get("ats_health") if isinstance(source_counts, dict) else None
+    by_ats = ats_health.get("by_ats") if isinstance(ats_health, dict) else None
+
+    gone_by_ats: dict[str, int] = {}
+    for warning in warnings:
+        m_detail = _DETAIL_PERMANENT_GONE_RE.match(warning)
+        if m_detail and has_live_ats:
+            provider = m_detail.group(1).lower()
+            if isinstance(by_ats, dict) and isinstance(by_ats.get(provider), dict):
+                if by_ats[provider].get("jobs", 0) <= 0:
+                    return True
+            continue
+
+        m_board = _BOARD_PERMANENT_GONE_RE.match(warning)
+        if m_board and has_live_ats:
+            provider = m_board.group(1).lower()
+            if isinstance(ats_health, dict) and isinstance(by_ats, dict) and isinstance(by_ats.get(provider), dict):
+                prov = by_ats[provider]
+                overall_cfg = ats_health.get("configured", 0)
+                overall_fail = ats_health.get("failed", 0)
+                if prov.get("succeeded", 0) <= 0 or overall_cfg <= 0 or overall_fail * 2 >= overall_cfg:
+                    return True
+                continue
+            gone_by_ats[provider] = gone_by_ats.get(provider, 0) + 1
+            if gone_by_ats[provider] >= 3:
+                return True
+            continue
+
+        if (
             re.search(r"\bHTTP\s+\d{3}\b", warning, re.IGNORECASE)
             or re.search(
-                r"\b(?:quota exceeded|all sources down|invalid response envelope)\b",
+                r"\b(?:quota exceeded|all sources down|invalid response envelope|non-JSON response)\b",
                 warning,
                 re.IGNORECASE,
             )
@@ -465,9 +522,9 @@ def has_http_failure(source_counts: dict | None) -> bool:
                 r"->\s*(?:[A-Za-z][A-Za-z0-9]*)?(?:Error|Exception|Timeout|Disconnected)\b",
                 warning,
             )
-        )
-        for warning in warnings
-    )
+        ):
+            return True
+    return False
 
 
 def write(html_doc: str, path: str | Path = "out/digest.html") -> Path:

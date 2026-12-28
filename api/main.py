@@ -1,6 +1,8 @@
 """FastAPI app for job-scout local web dashboard (bound to 127.0.0.1)."""
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -16,6 +18,12 @@ ALLOWED_ORIGINS = {
     "http://localhost:8000",
     "http://127.0.0.1:8000",
 }
+_custom_ui_port = os.environ.get("JOBSCOUT_UI_PORT", "").strip()
+if _custom_ui_port.isdigit() and 1 <= int(_custom_ui_port) <= 65535:
+    ALLOWED_ORIGINS.update({
+        f"http://localhost:{_custom_ui_port}",
+        f"http://127.0.0.1:{_custom_ui_port}",
+    })
 
 app = FastAPI(title="Job Scout API", version="0.2.0")
 

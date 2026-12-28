@@ -99,6 +99,7 @@ function createEmptyRealState(): AppState {
         workable: false,
         smartrecruiters: false,
         recruitee: false,
+        rippling: false,
       },
       recognized_companies: [],
     },

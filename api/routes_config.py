@@ -155,6 +155,7 @@ def get_config(request: Request) -> dict[str, Any]:
             "workable": bool(extra_ats.get("workable", False)),
             "smartrecruiters": bool(extra_ats.get("smartrecruiters", False)),
             "recruitee": bool(extra_ats.get("recruitee", False)),
+            "rippling": bool(extra_ats.get("rippling", False)),
         },
         "recognized_companies": list(raw.get("recognized_companies", [])),
     }

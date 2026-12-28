@@ -237,10 +237,13 @@ def send_digest(payload: SendDigestPayload, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="out/digest.html does not exist yet. Run the pipeline first.")
 
     from jobhunt import mailer
+    from jobhunt.cli import _load_env
 
+    _load_env(str(root / ".env"))
     doc = digest_path.read_text(encoding="utf-8")
-    ok = mailer.send("Job Scout Digest", doc)
-    if not ok:
-        raise HTTPException(status_code=502, detail="SMTP delivery failed; check SMTP settings.")
+    try:
+        mailer.send("Job Scout Digest", doc)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"SMTP delivery failed: {exc}") from exc
 
     return {"ok": True, "recipient": recipient}

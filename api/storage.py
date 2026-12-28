@@ -39,6 +39,7 @@ VALID_ATS = {
     "workable",
     "smartrecruiters",
     "recruitee",
+    "rippling",
     "remotive",
     "himalayas",
     "arbeitnow",

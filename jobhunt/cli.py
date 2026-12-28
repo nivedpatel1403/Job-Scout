@@ -18,7 +18,15 @@ from yaml.nodes import MappingNode, Node, SequenceNode
 
 from . import digest as digest_mod
 from . import llm, mailer
-from .fetch import enabled_ats, fetch_all, fetch_configured, hydrate_missing_descriptions
+from . import ui as ui_mod
+from .fetch import (
+    enabled_ats,
+    fetch_all,
+    fetch_configured,
+    hydrate_missing_descriptions,
+    probe_company_boards,
+    summarize_ats_health,
+)
 from .mock import fetch_all_mock
 from .matching import prioritize
 from .prefilter import dedupe_jobs, prefilter
@@ -322,16 +330,29 @@ def cmd_run(args) -> int:
                 return 1
             warnings: list[str] = []
             jobs = fetch_all(companies, warnings=warnings)
-            source_counts = {"ats_boards": len(jobs), "warnings": warnings}
+            source_counts = {
+                "ats_boards": len(jobs),
+                "ats_health": summarize_ats_health(companies, warnings, jobs),
+                "warnings": warnings,
+            }
 
     source_failure = digest_mod.has_http_failure(source_counts)
     raw_warnings = source_counts.get("warnings") or [] if isinstance(source_counts, dict) else []
     if isinstance(raw_warnings, str):
         raw_warnings = [raw_warnings]
+    stale_board_warnings: list[str] = []
     if isinstance(raw_warnings, (list, tuple, set, frozenset)):
         for w in raw_warnings:
             if isinstance(w, str) and w.strip():
-                print(f"  ! {w.strip()}")
+                text = w.strip()
+                print(f"  ! {text}")
+                if not source_failure and digest_mod.is_permanent_board_warning(text):
+                    stale_board_warnings.append(text)
+    if stale_board_warnings:
+        print("  hint: run python -m jobhunt check-boards to check if any stale board moved ATS")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            for w in stale_board_warnings:
+                print(f"::warning::{w}")
 
     scanned = len(jobs)
     if not scanned:
@@ -557,8 +578,48 @@ def cmd_stats(args) -> int:
     return 0
 
 
+def cmd_ui(args) -> int:
+    """Start the local FastAPI backend and Vite frontend together."""
+    return ui_mod.launch_ui(
+        ROOT,
+        host=args.host,
+        api_port=args.api_port,
+        ui_port=args.port,
+        reload=not args.no_reload,
+        open_browser=args.open,
+    )
+
+
+def cmd_check_boards(args) -> int:
+    """Audit companies.yaml boards and probe alternate ATS endpoints for broken/empty slugs."""
+    cfg = _cfg(args.config)
+    companies_file = cfg.get("companies_file") or "companies.yaml"
+    companies = _load_companies(companies_file, optional=False)
+    if companies is None:
+        return 1
+    results = probe_company_boards(companies, discover=not args.no_discover)
+    broken = [r for r in results if r["warnings"]]
+    empty = [r for r in results if not r["warnings"] and r["jobs"] == 0]
+    healthy = len(results) - len(broken) - len(empty)
+    print(f"checked {len(results)} boards: {healthy} healthy, {len(broken)} failed, {len(empty)} empty")
+
+    for r in broken:
+        msg = ", ".join(r["warnings"])
+        print(f"  ! {r['name']} ({r['ats']}/{r['slug']}): {msg}")
+        for s in r["suggestions"]:
+            print(f"    -> try {{ats: {s['ats']}, slug: {s['slug']}, name: {r['name']}}} ({s['jobs']} jobs)")
+    if args.include_zero:
+        for r in empty:
+            print(f"  - {r['name']} ({r['ats']}/{r['slug']}): 0 jobs")
+            for s in r["suggestions"]:
+                print(f"    -> try {{ats: {s['ats']}, slug: {s['slug']}, name: {r['name']}}} ({s['jobs']} jobs)")
+
+    if args.strict and (broken or (args.include_zero and empty)):
+        return 1
+    return 0
+
+
 def main(argv=None) -> int:
-    _load_env()
     p = argparse.ArgumentParser(
         prog="jobhunt",
         description="Personal job-search agent. Finds and drafts; never submits.")
@@ -590,7 +651,28 @@ def main(argv=None) -> int:
     ss = sub.add_parser("stats", help="tracker summary + CSV export")
     ss.set_defaults(func=cmd_stats)
 
+    sc = sub.add_parser("check-boards", help="audit companies.yaml and probe moved ATS boards")
+    sc.add_argument("--no-discover", action="store_true", help="skip probing other ATS providers on failures")
+    sc.add_argument("--include-zero", action="store_true", help="also report HTTP 200 boards returning 0 jobs")
+    sc.add_argument("--strict", action="store_true", help="exit 1 if any checked board failed")
+    sc.set_defaults(func=cmd_check_boards)
+
+    su = sub.add_parser("ui", help="start the local API and React dashboard together")
+    su.add_argument("--host", choices=["127.0.0.1", "localhost"], default="127.0.0.1",
+                    help="local bind address (default: 127.0.0.1)")
+    su.add_argument("--port", type=ui_mod.valid_port, default=5173,
+                    help="frontend Vite port (default: 5173)")
+    su.add_argument("--api-port", type=ui_mod.valid_port, default=8000,
+                    help="FastAPI backend port (default: 8000)")
+    su.add_argument("--no-reload", action="store_true",
+                    help="disable uvicorn auto-reload")
+    su.add_argument("--open", action="store_true",
+                    help="open the dashboard in your default browser once ready")
+    su.set_defaults(func=cmd_ui)
+
     args = p.parse_args(argv)
+    if args.cmd != "ui":
+        _load_env()
     try:
         return args.func(args)
     except ConfigError as e:

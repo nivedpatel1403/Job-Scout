@@ -439,17 +439,18 @@ export function SettingsPage() {
                 Active Company Boards &amp; Feeds
               </h2>
               <p className="text-xs text-text-muted">
-                6 ATS board types (145 boards in companies.yaml) + 3 public no-key feeds
+                7 ATS board types (145 boards in companies.yaml) + 3 public no-key feeds
               </p>
 
               <div className="space-y-2 text-xs">
                 {[
-                  ["Greenhouse", "68 boards"],
+                  ["Greenhouse", "87 boards"],
                   ["Ashby", "36 boards"],
                   ["Lever", "13 boards"],
                   ["SmartRecruiters", "7 boards"],
-                  ["Workable", "20 boards"],
                   ["Recruitee", "1 board"],
+                  ["Rippling", "1 board"],
+                  ["Workable", "0 boards"],
                 ].map(([name, count]) => (
                   <div
                     key={name}
@@ -569,6 +570,7 @@ export function SettingsPage() {
                 <option value="smartrecruiters">SmartRecruiters</option>
                 <option value="workable">Workable</option>
                 <option value="recruitee">Recruitee</option>
+                <option value="rippling">Rippling</option>
               </select>
               <input
                 aria-label="Company name"

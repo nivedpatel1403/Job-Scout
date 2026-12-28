@@ -16,6 +16,7 @@ export type AtsSource =
   | "workable"
   | "smartrecruiters"
   | "recruitee"
+  | "rippling"
   | "remotive"
   | "himalayas"
   | "arbeitnow"
@@ -144,6 +145,7 @@ export interface AppConfig {
     workable: boolean;
     smartrecruiters: boolean;
     recruitee: boolean;
+    rippling: boolean;
   };
   recognized_companies: string[];
 }

@@ -573,6 +573,7 @@ export const SAMPLE_CONFIG: AppConfig = {
     workable: true,
     smartrecruiters: true,
     recruitee: true,
+    rippling: true,
   },
   recognized_companies: [
     "Google",

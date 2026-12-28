@@ -58,17 +58,28 @@ Keep `.env`, `profile.json`, and `seen.json` local (all three are gitignored alo
 
 ### 3. Open the React dashboard
 
-Start the FastAPI backend (`127.0.0.1:8000`) in one terminal:
-
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-Start the Vite frontend (`127.0.0.1:5173`) in a second terminal:
+Install frontend dependencies once (if not already installed):
 
 ```powershell
 cd frontend
 npm ci
+cd ..
+```
+
+Start both the FastAPI backend (`127.0.0.1:8000`) and Vite frontend (`127.0.0.1:5173`) in one command from the repository root (add `--open` to launch your browser automatically):
+
+```powershell
+.\.venv\Scripts\python.exe -m jobhunt ui
+```
+
+Or run them in two separate terminals:
+
+```powershell
+# Terminal 1 (backend)
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
+
+# Terminal 2 (frontend)
+cd frontend
 npm run dev -- --host 127.0.0.1
 ```
 

@@ -26,6 +26,7 @@ from jobhunt.fetch import (
     parse_himalayas,
     parse_recruitee,
     parse_remotive,
+    parse_rippling,
     parse_smartrecruiters,
     parse_workable,
 )
@@ -938,3 +939,196 @@ def test_hydrate_missing_descriptions_populates_only_empty_smartrecruiters_jobs(
     assert sr_empty.url == "https://apply.example/coface/1"
     assert sr_filled.description == "Existing JD"
     assert warnings == []
+
+
+def test_parse_rippling():
+    list_body = [
+        {
+            "uuid": "a624a5b9-0001",
+            "name": "Software Engineering Intern",
+            "url": "https://ats.rippling.com/enterpret-careers/jobs/a624a5b9-0001",
+            "workLocation": {"label": "Bangalore, India", "id": "Bangalore, India"},
+        },
+        {
+            "uuid": "skip-unlisted",
+            "name": "Secret Role",
+            "unlistedFromSearch": True,
+        },
+        {"name": "Missing Id"},
+    ]
+    detail_wrapped = {
+        "jobs": [
+            {
+                "uuid": "a624a5b9-0002",
+                "name": "Machine Learning Intern",
+                "description": {
+                    "company": "<p>About Enterpret.</p>",
+                    "role": "<p>Build ML pipelines.</p>",
+                },
+                "workLocations": ["Bangalore, India"],
+                "employmentType": {"label": "TEMP", "id": "Temporary / Intern"},
+                "createdOn": "2026-12-22T05:01:47.284000-08:00",
+                "payRangeDetails": [{"rangeStart": 40000, "rangeEnd": 60000, "currency": "INR", "frequency": "MONTH"}],
+            }
+        ]
+    }
+
+    jobs = parse_rippling("enterpret-careers", "Enterpret", list_body)
+    assert len(jobs) == 1
+    j0 = jobs[0]
+    assert j0.job_id == "rippling:enterpret-careers:a624a5b9-0001"
+    assert j0.ats == "rippling"
+    assert j0.company == "Enterpret"
+    assert j0.title == "Software Engineering Intern"
+    assert j0.location == "Bangalore, India"
+    assert j0.url == "https://ats.rippling.com/enterpret-careers/jobs/a624a5b9-0001"
+    assert j0.description == ""
+
+    detailed = parse_rippling("enterpret-careers", "Enterpret", detail_wrapped)
+    assert len(detailed) == 1
+    j1 = detailed[0]
+    assert j1.description == "Build ML pipelines.\n\nAbout Enterpret."
+    assert j1.posted_at == "2026-12-22T05:01:47.284000-08:00"
+    assert j1.employment_type == "Temporary / Intern"
+    assert j1.salary == "₹40,000 - ₹60,000/mo"
+    assert j1.url == "https://ats.rippling.com/enterpret-careers/jobs/a624a5b9-0002"
+
+
+def test_fetch_rippling_board_hydrates_details_and_validates_envelope():
+    list_resp = _mk_response(200, [
+        {
+            "uuid": "job-1",
+            "name": "Software Engineering Intern",
+            "url": "https://ats.rippling.com/enterpret-careers/jobs/job-1",
+            "workLocation": {"label": "Bangalore, India"},
+        },
+        {
+            "uuid": "job-2",
+            "name": "ML Intern",
+            "url": "https://ats.rippling.com/enterpret-careers/jobs/job-2",
+            "workLocation": {"label": "Bangalore, India"},
+        },
+    ])
+    detail_ok = _mk_response(200, {
+        "uuid": "job-1",
+        "name": "Software Engineering Intern",
+        "description": {"role": "<p>Backend APIs in Python.</p>", "company": "<p>Customer intelligence.</p>"},
+        "workLocations": ["Bangalore, India"],
+        "employmentType": {"label": "TEMP", "id": "Temporary / Intern"},
+        "createdOn": "2026-12-22T05:01:47.284000-08:00",
+        "url": "https://ats.rippling.com/enterpret-careers/jobs/job-1",
+    })
+    detail_404 = _mk_response(404, {})
+
+    def fake_get(url, headers=None, timeout=None, allow_redirects=True):
+        if url == "https://api.rippling.com/platform/api/ats/v1/board/enterpret-careers/jobs":
+            return list_resp
+        if url == "https://api.rippling.com/platform/api/ats/v1/board/enterpret-careers/jobs/job-1":
+            assert allow_redirects is False
+            return detail_ok
+        if url == "https://api.rippling.com/platform/api/ats/v1/board/enterpret-careers/jobs/job-2":
+            assert allow_redirects is False
+            return detail_404
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    session = Mock(get=Mock(side_effect=fake_get))
+    warnings: list[str] = []
+    jobs = fetch_board("rippling", "enterpret-careers", "Enterpret", session=session, warnings=warnings)
+
+    assert len(jobs) == 2
+    assert jobs[0].description == "Backend APIs in Python.\n\nCustomer intelligence."
+    assert jobs[0].posted_at == "2026-12-22T05:01:47.284000-08:00"
+    assert jobs[0].employment_type == "Temporary / Intern"
+    assert warnings == ["rippling/enterpret-careers/job-2 details -> HTTP 404"]
+
+    bad_session = Mock(get=Mock(return_value=_mk_response(200, {"error": "not a list"})))
+    bad_warnings: list[str] = []
+    assert fetch_board("rippling", "bad", "Bad", session=bad_session, warnings=bad_warnings) == []
+    assert bad_warnings == ["rippling/bad -> invalid response envelope"]
+
+
+def test_hydrate_missing_descriptions_supports_rippling_and_extra_ats_toggle(monkeypatch):
+    rp_empty = Job(
+        "rippling:enterpret-careers:job-99", "rippling", "Enterpret",
+        "Backend Intern", "Bangalore, India", "https://ats.rippling.com/enterpret-careers/jobs/job-99", "",
+    )
+    detail_resp = _mk_response(200, {
+        "description": {"role": "<p>Build distributed backend services.</p>"},
+        "createdOn": "2026-12-25T10:00:00Z",
+        "url": "https://ats.rippling.com/enterpret-careers/jobs/job-99",
+    })
+    session = Mock(get=Mock(return_value=detail_resp))
+    warnings: list[str] = []
+
+    fetch.hydrate_missing_descriptions([rp_empty], session=session, warnings=warnings)
+
+    assert rp_empty.description == "Build distributed backend services."
+    assert rp_empty.posted_at == "2026-12-25T10:00:00Z"
+    assert warnings == []
+
+    assert "rippling" in fetch.enabled_ats({
+        "use_companies_file": False,
+        "extra_ats": {"rippling": True},
+    })
+    assert "rippling" not in fetch.enabled_ats({
+        "use_companies_file": True,
+        "extra_ats": {"rippling": False},
+    })
+
+
+def test_fetch_board_emits_non_json_warning_and_fetch_configured_tracks_ats_health(monkeypatch):
+    bad_json_resp = Mock(status_code=200, json=Mock(side_effect=ValueError("not json")), close=Mock())
+    session = Mock(get=Mock(return_value=bad_json_resp))
+    warnings: list[str] = []
+
+    assert fetch_board("recruitee", "stale", "StaleCo", session=session, warnings=warnings) == []
+    assert warnings == ["recruitee/stale -> non-JSON response (HTTP 200)"]
+
+    def fake_fetch_all(companies, warnings=None):
+        if warnings is not None:
+            warnings.append("greenhouse/dead -> HTTP 404")
+        return [
+            Job("greenhouse:live:1", "greenhouse", "LiveCo", "SWE Intern", "Bengaluru", "https://example.invalid/1", "desc")
+        ]
+
+    monkeypatch.setattr(fetch, "fetch_all", fake_fetch_all)
+    _, counts = fetch_configured(
+        {"sources": {"use_companies_file": True, "feeds": {}}},
+        [
+            {"name": "LiveCo", "ats": "greenhouse", "slug": "live"},
+            {"name": "DeadCo", "ats": "greenhouse", "slug": "dead"},
+        ],
+    )
+    assert counts["ats_health"] == {
+        "configured": 2,
+        "succeeded": 1,
+        "failed": 1,
+        "by_ats": {"greenhouse": {"configured": 2, "succeeded": 1, "failed": 1, "jobs": 1}},
+    }
+
+
+def test_probe_company_boards_discovers_moved_ats():
+    def fake_get(url, headers=None, timeout=None, allow_redirects=True):
+        if url == "https://boards-api.greenhouse.io/v1/boards/enterpret/jobs?content=true":
+            return _mk_response(404, {})
+        if url == "https://api.rippling.com/platform/api/ats/v1/board/enterpret-careers/jobs":
+            return _mk_response(200, [
+                {"uuid": "id-1", "name": "SWE Intern", "url": "https://ats.rippling.com/enterpret-careers/jobs/id-1"}
+            ])
+        if url == "https://api.rippling.com/platform/api/ats/v1/board/enterpret-careers/jobs/id-1":
+            return _mk_response(200, {
+                "description": {"role": "<p>Build backend systems.</p>"},
+                "createdOn": "2026-12-22T05:01:47Z",
+            })
+        return _mk_response(404, {})
+
+    session = Mock(get=Mock(side_effect=fake_get))
+    results = fetch.probe_company_boards(
+        [{"ats": "greenhouse", "slug": "enterpret", "name": "Enterpret"}],
+        session=session,
+        discover=True,
+    )
+
+    assert len(results) == 1
+    assert results[0]["warnings"] == ["greenhouse/enterpret -> HTTP 404"]
+    assert results[0]["suggestions"] == [{"ats": "rippling", "slug": "enterpret-careers", "jobs": 1}]
