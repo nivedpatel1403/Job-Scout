@@ -10,12 +10,14 @@ from urllib.parse import urlsplit
 
 from .fetch import Job
 
-BG = "#0f1115"
-CARD = "#171a21"
-LINE = "#262b36"
-TEXT = "#e6e8ec"
-MUTED = "#8b93a3"
-ACCENT = "#7c9cff"
+BG = "#0d120e"
+CARD = "#18201a"
+LINE = "#273329"
+TEXT = "#f1f5f2"
+MUTED = "#98a89d"
+ACCENT = "#b5e853"
+DARK_TEXT = "#0b120d"
+COVER_BG = "#111813"
 
 _SOURCE_LABELS = {
     "ats_boards": "ATS boards",
@@ -29,17 +31,17 @@ _SOURCE_LABELS = {
 }
 
 _ROLE_PILL_RULES = (
-    (re.compile(r"\bintern(?:s|ship)?\b", re.I), "Intern", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
-    (re.compile(r"\bapprentice(?:s|ship)?\b", re.I), "Apprentice", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
-    (re.compile(r"\btrainee(?:s|ship)?\b", re.I), "Trainee", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
-    (re.compile(r"\bentry[\s-]?level\b", re.I), "Entry-Level", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
-    (re.compile(r"\bpart[\s-]?time\b", re.I), "Part-Time", "background:#1a3a2a;color:#3fb950;border:1px solid #264d3b;"),
+    (re.compile(r"\bintern(?:s|ship)?\b", re.I), "Intern", "background:#1b2a1e;color:#b5e853;border:1px solid #2e4431;"),
+    (re.compile(r"\bapprentice(?:s|ship)?\b", re.I), "Apprentice", "background:#1b2a1e;color:#b5e853;border:1px solid #2e4431;"),
+    (re.compile(r"\btrainee(?:s|ship)?\b", re.I), "Trainee", "background:#1b2a1e;color:#b5e853;border:1px solid #2e4431;"),
+    (re.compile(r"\bentry[\s-]?level\b", re.I), "Entry-Level", "background:#1b2a1e;color:#b5e853;border:1px solid #2e4431;"),
+    (re.compile(r"\bpart[\s-]?time\b", re.I), "Part-Time", "background:#1b2a1e;color:#b5e853;border:1px solid #2e4431;"),
 )
 
 _LOC_PILL_RULES = (
-    (re.compile(r"\b(?:bangalore|bengaluru)\b", re.I), "Bangalore", "background:#1a2a3a;color:#7c9cff;border:1px solid #2a3f5f;"),
-    (re.compile(r"\b(?:remote|wfh|work\s+from\s+home)\b", re.I), "Remote", "background:#231f3a;color:#c4b5fd;border:1px solid #38305a;"),
-    (re.compile(r"\bhybrid\b", re.I), "Hybrid", "background:#2d2618;color:#d29922;border:1px solid #4a3d20;"),
+    (re.compile(r"\b(?:bangalore|bengaluru)\b", re.I), "Bangalore", "background:#16221a;color:#cbd5cd;border:1px solid #273329;"),
+    (re.compile(r"\b(?:remote|wfh|work\s+from\s+home)\b", re.I), "Remote", "background:#1d262b;color:#cbd5cd;border:1px solid #2d3b42;"),
+    (re.compile(r"\bhybrid\b", re.I), "Hybrid", "background:#2a2416;color:#fbbf24;border:1px solid #4a3d20;"),
 )
 
 
@@ -64,9 +66,14 @@ def _safe_http_url(value: Any) -> str:
 
 def _badge(score: float | None) -> str:
     s = float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else 0.0
-    color = "#3fb950" if s >= 8.5 else "#d29922" if s >= 7 else "#8b949e"
-    return (f'<span style="background:{color};color:#0f1115;font-weight:700;'
-            f'padding:3px 9px;border-radius:999px;font-size:13px;">{s:.1f}</span>')
+    if s >= 6.0:
+        bg, fg, label = ACCENT, DARK_TEXT, "High Fit"
+    elif s >= 5.0:
+        bg, fg, label = "#fbbf24", DARK_TEXT, "Mid Fit"
+    else:
+        bg, fg, label = LINE, "#cbd5cd", "Low Fit"
+    return (f'<span style="display:inline-block;white-space:nowrap;background:{bg};color:{fg};font-weight:700;'
+            f'padding:3px 10px;border-radius:999px;font-size:12px;">{s:.1f} / 10 {label}</span>')
 
 
 def _bullets(items: list[str] | Any) -> str:
@@ -113,7 +120,7 @@ def _quick_scan(jobs: list[Job]) -> str:
         url = _safe_http_url(j.url)
         title_html = html.escape(title)
         if url:
-            title_html = f'<a href="{html.escape(url)}">{title_html}</a>'
+            title_html = f'<a href="{html.escape(url)}" style="color:{ACCENT};text-decoration:none;font-weight:600;">{title_html}</a>'
         rest_html = html.escape(f" @ {company} — {score_str} — {sal_str}")
         lis.append(f'<li style="margin:0 0 4px 0;color:{TEXT};">{title_html}{rest_html}</li>')
     return (
@@ -147,6 +154,36 @@ def _format_source_stats(source_counts: dict | None) -> tuple[str, list[str]]:
     return summary, warnings
 
 
+_VERDICT_BADGES = {
+    "met": ("MET", "background:#1b2a1e;color:#b5e853;border:1px solid #2e4431;"),
+    "partial": ("PARTIAL", "background:#2a2416;color:#fbbf24;border:1px solid #4a3d20;"),
+    "missing": ("MISSING", "background:#2d1717;color:#f87171;border:1px solid #5a2727;"),
+    "unknown": ("UNKNOWN", "background:#1e2420;color:#cbd5cd;border:1px solid #2d3830;"),
+}
+
+
+def _evidence_list(evidence_items: list[Any]) -> str:
+    rows: list[str] = []
+    for e in evidence_items:
+        if not isinstance(e, dict):
+            continue
+        verdict = str(e.get("verdict") or e.get("status") or "unknown").strip().lower()
+        label, badge_style = _VERDICT_BADGES.get(verdict, _VERDICT_BADGES["unknown"])
+        pill = (
+            f'<span style="display:inline-block;padding:1px 7px;border-radius:999px;'
+            f'font-size:10px;font-weight:700;letter-spacing:.04em;margin-right:6px;{badge_style}">'
+            f'{label}</span>'
+        )
+        req = html.escape(str(e.get("requirement") or ""))
+        field = html.escape(str(e.get("profile_field") or ""))
+        ev = html.escape(str(e.get("candidate_evidence") or "Not stated; confirm this."))
+        rows.append(
+            f'<li style="margin:0 0 8px 0;color:{TEXT};font-size:13px;line-height:1.5;overflow-wrap:anywhere;">'
+            f'{pill}<strong>JD:</strong> {req} <span style="color:{MUTED};">| Profile ({field}):</span> {ev}</li>'
+        )
+    return f'<ul style="margin:8px 0 0 0;padding-left:18px;">{"".join(rows)}</ul>' if rows else ""
+
+
 def _card(j: Job) -> str:
     d = j.draft if isinstance(j.draft, dict) else {}
     title = str(j.title) if j.title is not None else ""
@@ -176,23 +213,19 @@ def _card(j: Job) -> str:
               "uncertain": "Conditional match — confirm requirements before applying",
               "ineligible": "Does not meet a stated requirement"}.get(str(assessment.get("eligibility")), "")
     evidence_items = assessment.get("evidence", []) if isinstance(assessment.get("evidence"), list) else []
-    evidence_html = _bullets([
-        f"{str(e.get('verdict', '')).capitalize()}: JD — {e.get('requirement', '')} | Your profile "
-        f"({e.get('profile_field', '')}) — {e.get('candidate_evidence') or 'Not stated; confirm this.'}"
-        for e in evidence_items if isinstance(e, dict)
-    ])
+    evidence_html = _evidence_list(evidence_items)
     cover_html = ""
     if cover:
         cover_html = _section("Cover note (edit before sending)",
-            f'<div style="margin-top:8px;padding:12px;background:#0d1017;'
+            f'<div style="margin-top:8px;padding:12px;background:{COVER_BG};'
             f'border:1px solid {LINE};border-radius:8px;color:{TEXT};font-size:14px;'
-            f'line-height:1.6;white-space:pre-wrap;">{html.escape(cover)}</div>')
+            f'line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;">{html.escape(cover)}</div>')
 
     fit_summary = str(d.get("fit_summary")) if d.get("fit_summary") is not None else ""
 
     apply_link = (
         f'<a href="{html.escape(url)}" style="display:inline-block;background:{ACCENT};'
-        f'color:#0f1115;font-weight:700;font-size:14px;text-decoration:none;'
+        f'color:{DARK_TEXT};font-weight:700;font-size:14px;text-decoration:none;'
         f'padding:10px 18px;border-radius:8px;">Open &amp; apply →</a>'
         if url else
         f'<span style="color:{MUTED};font-size:13px;">No valid application link</span>'

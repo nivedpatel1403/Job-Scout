@@ -55,7 +55,7 @@ export function JobDetailPage() {
       </header>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="space-y-3 lg:col-span-4">
+        <div className="min-w-0 space-y-3 lg:col-span-4">
           {jobs.slice(0, 6).map((job) => (
             <JobCard
               key={job.job_id}
@@ -69,8 +69,8 @@ export function JobDetailPage() {
           ))}
         </div>
 
-        <div className="lg:col-span-8">
-          <div className="neo-card space-y-5 rounded-2xl p-5">
+        <div className="min-w-0 lg:col-span-8">
+          <div className="neo-card min-w-0 space-y-5 overflow-hidden rounded-2xl p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-2xl font-bold text-text-primary">

@@ -220,7 +220,7 @@ export function JobsPage() {
 
       {/* Split Pane */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="space-y-3 lg:col-span-5">
+        <div className="min-w-0 space-y-3 lg:col-span-5">
           {filtered.length === 0 ? (
             <div className="neo-card rounded-2xl p-6 text-center">
               <p className="text-sm font-medium text-text-primary">
@@ -256,9 +256,9 @@ export function JobsPage() {
           )}
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="min-w-0 lg:col-span-7">
           {selectedJob ? (
-            <div className="neo-card space-y-5 rounded-2xl p-5">
+            <div className="neo-card min-w-0 space-y-5 overflow-hidden rounded-2xl p-5">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-muted pb-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">

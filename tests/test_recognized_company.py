@@ -350,9 +350,10 @@ def test_digest_card_salary_pills_quick_scan_and_source_stats():
     assert "Quick scan" in html_doc
     assert "<ol " in html_doc
     assert "<li " in html_doc
-    assert '<a href="https://example.invalid/job/1">Security Intern &amp; Part-Time Researcher</a> @ CloudSEK — 8.5 — ₹35,000/mo' in html_doc
-    assert '<a href="https://example.invalid/job/1">Entry-Level Apprentice Trainee</a> @ Google &lt;India&gt; — 9.0 — Unstated (Recognized Co.)' in html_doc
-    assert '<a href="https://example.invalid/job/1">Backend Engineer</a> @ Acme — — — Unstated' in html_doc
+    link_style = f'style="color:{digest.ACCENT};text-decoration:none;font-weight:600;"'
+    assert f'<a href="https://example.invalid/job/1" {link_style}>Security Intern &amp; Part-Time Researcher</a> @ CloudSEK — 8.5 — ₹35,000/mo' in html_doc
+    assert f'<a href="https://example.invalid/job/1" {link_style}>Entry-Level Apprentice Trainee</a> @ Google &lt;India&gt; — 9.0 — Unstated (Recognized Co.)' in html_doc
+    assert f'<a href="https://example.invalid/job/1" {link_style}>Backend Engineer</a> @ Acme — — — Unstated' in html_doc
 
     # Header source stats & warning.
     assert "Sources: ATS boards (120) · Remotive (15) · Adzuna (0)" in html_doc

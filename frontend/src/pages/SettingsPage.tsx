@@ -123,8 +123,8 @@ export function SettingsPage() {
 
       {tab === "filters" && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="space-y-5 lg:col-span-7">
-            <section aria-label="Title and location filters" className="neo-card space-y-4 rounded-2xl p-5">
+          <div className="min-w-0 space-y-5 lg:col-span-7">
+            <section aria-label="Title and location filters" className="neo-card min-w-0 space-y-4 overflow-hidden rounded-2xl p-5">
               <h2 className="text-base font-semibold text-text-heading">
                 Title &amp; Location Filters
               </h2>
@@ -137,11 +137,14 @@ export function SettingsPage() {
                   {config.filters.include_titles.map((pat) => (
                     <span
                       key={pat}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border-muted bg-bg-elevated px-2.5 py-1 text-xs text-text-primary"
+                      className="inline-flex max-w-full min-w-0 items-start gap-1.5 rounded-lg border border-border-muted bg-bg-elevated px-2.5 py-1 text-xs text-text-primary"
                     >
-                      <span>{pat}</span>
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere] font-mono text-[11px] leading-relaxed">
+                        {pat}
+                      </span>
                       <button
                         type="button"
+                        className="mt-0.5 shrink-0"
                         aria-label={`Remove include pattern ${pat}`}
                         onClick={() =>
                           setConfig({
@@ -199,11 +202,14 @@ export function SettingsPage() {
                   {config.filters.exclude_titles.map((pat) => (
                     <span
                       key={pat}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border-muted bg-bg-base px-2.5 py-1 text-xs text-text-secondary"
+                      className="inline-flex max-w-full min-w-0 items-start gap-1.5 rounded-lg border border-border-muted bg-bg-base px-2.5 py-1 text-xs text-text-secondary"
                     >
-                      <span>{pat}</span>
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere] font-mono text-[11px] leading-relaxed">
+                        {pat}
+                      </span>
                       <button
                         type="button"
+                        className="mt-0.5 shrink-0"
                         aria-label={`Remove exclude pattern ${pat}`}
                         onClick={() =>
                           setConfig({
