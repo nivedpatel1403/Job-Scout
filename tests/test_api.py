@@ -208,3 +208,151 @@ def test_digest_requires_confirmation_and_config_backups(isolated_root: Path):
     assert put_res.status_code == 200
     assert put_res.json()["llm"]["score_threshold"] == 6.5
     assert list((isolated_root / "out" / "backups").glob("config.yaml.*.bak"))
+
+
+def test_meets_and_gap_verdicts_and_generate_kit(
+    isolated_root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    seen_path = isolated_root / "seen.json"
+    data = json.loads(seen_path.read_text(encoding="utf-8"))
+    data["greenhouse:acme:101"]["assessment"] = {
+        "eligibility": "eligible",
+        "evidence": [
+            {
+                "requirement": "Python APIs",
+                "profile_field": "core_skills",
+                "candidate_evidence": "Python, FastAPI",
+                "verdict": "meets",
+            },
+            {
+                "requirement": "B.E. degree",
+                "profile_field": "education",
+                "candidate_evidence": "B.E. CS",
+                "verdict": "gap",
+            },
+        ],
+    }
+    data["greenhouse:acme:101"]["draft"] = {}
+    seen_path.write_text(json.dumps(data), encoding="utf-8")
+
+    client = TestClient(app)
+    fetched = client.get("/api/jobs/greenhouse:acme:101").json()
+    assert [row["status"] for row in fetched["assessment"]] == ["met", "missing"]
+
+    class DummyProvider:
+        name = "dummy"
+
+    monkeypatch.setattr(routes_jobs, "resolve", lambda stage: (DummyProvider(), "dummy-model"))
+    monkeypatch.setattr(routes_jobs, "_hydrate_single_job_description", lambda job: "Role: Software Engineer Intern")
+
+    def fake_draft(jobs, profile, **kwargs):
+        jobs[0].draft = {
+            "fit_summary": "Strong Python/FastAPI fit.",
+            "tailored_bullets": ["Built FastAPI services cleanly."],
+            "cover_note": "I built FastAPI backends and want to contribute to Acme.",
+            "questions_to_ask": ["How is onboarding structured?"],
+            "gaps": [],
+        }
+        return jobs
+
+    monkeypatch.setattr(routes_jobs.llm, "draft", fake_draft)
+
+    gen = client.post("/api/jobs/greenhouse:acme:101/generate-kit")
+    assert gen.status_code == 200
+    body = gen.json()
+    assert body["draft"]["fit_summary"] == "Strong Python/FastAPI fit."
+    assert body["status"] == "interview"
+    assert body["notes"] == "Keep my local interview notes!"
+
+    saved_seen = json.loads(seen_path.read_text(encoding="utf-8"))
+    assert saved_seen["greenhouse:acme:101"]["draft"]["cover_note"].startswith("I built FastAPI")
+
+    from jobhunt import digest as digest_mod
+    from jobhunt.fetch import Job
+
+    _, html_doc = digest_mod.build(
+        [
+            Job(
+                job_id="greenhouse:acme:101",
+                ats="greenhouse",
+                company="Acme",
+                title="SWE",
+                location="Bengaluru",
+                url="https://example.com/101",
+                description="",
+                score=7.5,
+                assessment=data["greenhouse:acme:101"]["assessment"],
+            )
+        ],
+        1,
+        1,
+        {},
+    )
+    assert ">MET</span>" in html_doc
+    assert ">MISSING</span>" in html_doc
+
+
+def test_bulk_status_archives_and_restores_without_breaking_dedupe(isolated_root: Path):
+    client = TestClient(app)
+    created = client.post(
+        "/api/jobs",
+        json={
+            "company": "Gamma",
+            "title": "Junior Engineer",
+            "location": "Remote",
+            "status": "new",
+        },
+    ).json()
+    gid = created["job_id"]
+
+    res = client.post(
+        "/api/jobs/bulk-status",
+        json={"job_ids": [gid], "status": "skipped"},
+    )
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "updated_count": 1, "status": "skipped"}
+
+    # Remains in seen.json for CI dedupe while marked archived/skipped
+    seen_data = json.loads((isolated_root / "seen.json").read_text(encoding="utf-8"))
+    assert gid in seen_data
+    assert seen_data[gid]["status"] == "skipped"
+
+    restored = client.post(
+        "/api/jobs/bulk-status",
+        json={"job_ids": [gid], "status": "new"},
+    )
+    assert restored.status_code == 200
+    assert client.get(f"/api/jobs/{gid}").json()["status"] == "new"
+
+
+def test_serialize_job_extracts_clean_evidence_skills(isolated_root: Path):
+    from api.storage import serialize_job
+
+    row = {
+        "company": "CloudSEK",
+        "title": "Security Researcher - Intern",
+        "status": "new",
+        "score": 7.0,
+        "assessment": {
+            "eligibility": "eligible",
+            "evidence": [
+                {
+                    "requirement": "Solid knowledge of cyber security, must know general attack vectors",
+                    "verdict": "meets",
+                    "candidate_evidence": "Cybersecurity | Node.js | Cybersecurity",
+                },
+                {
+                    "requirement": "Must have strong knowledge of one or more programming languages",
+                    "verdict": "meets",
+                    "candidate_evidence": "Python",
+                },
+                {
+                    "requirement": "Built a real project end-to-end",
+                    "verdict": "meets",
+                    "candidate_evidence": "HDC-LNN: 1.32M-param streaming network intrusion detector",
+                },
+            ],
+        },
+    }
+    job = serialize_job("greenhouse:cloudsek:1", row)
+    assert job["skills"] == ["Cybersecurity", "Node.js", "Python"]

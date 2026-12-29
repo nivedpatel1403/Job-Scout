@@ -1,20 +1,31 @@
 import { useEffect, useState } from "react";
-import { Copy, Check } from "lucide-react";
+import { Copy, Check, Sparkles, RefreshCw, Loader2 } from "lucide-react";
 import type { ApplicationKit } from "../api/types";
 import { useToast } from "./ToastContext";
 
 interface ApplicationKitPanelProps {
   draft: ApplicationKit;
   onUpdateCoverNote?: (nextNote: string) => void;
+  onGenerateKit?: () => void;
+  generating?: boolean;
 }
 
 export function ApplicationKitPanel({
   draft,
   onUpdateCoverNote,
+  onGenerateKit,
+  generating = false,
 }: ApplicationKitPanelProps) {
   const { pushToast } = useToast();
   const [coverNote, setCoverNote] = useState(draft.cover_note);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const hasDraft = Boolean(
+    draft.fit_summary.trim() ||
+      draft.tailored_bullets.length > 0 ||
+      draft.cover_note.trim() ||
+      draft.questions_to_ask.length > 0
+  );
 
   useEffect(() => {
     setCoverNote(draft.cover_note);
@@ -32,13 +43,60 @@ export function ApplicationKitPanel({
   }
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-xl border border-border-muted bg-bg-base/55 p-4">
-        <h3 className="text-sm font-semibold text-text-heading">Fit Summary</h3>
-        <p className="mt-1.5 text-sm leading-relaxed text-text-secondary">
-          {draft.fit_summary || "No fit summary drafted yet."}
-        </p>
-      </div>
+    <div className="space-y-4">
+      {!hasDraft ? (
+        <div className="flex flex-col gap-3 rounded-xl border border-border-muted bg-bg-base/55 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-text-heading">
+              No Application Kit Drafted Yet
+            </h3>
+            <p className="mt-1 text-pretty text-xs leading-relaxed text-text-muted">
+              Generate a tailored fit summary, resume bullets, cover note, and interview questions from your profile for this role.
+            </p>
+          </div>
+          {onGenerateKit && (
+            <button
+              type="button"
+              disabled={generating}
+              aria-busy={generating}
+              onClick={onGenerateKit}
+              className="btn-press btn-lime inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent-lime px-3.5 py-2 text-xs font-semibold text-[#0b120d] hover:bg-accent-lime-hover disabled:opacity-60"
+            >
+              {generating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{generating ? "Generating Kit..." : "Generate Application Kit"}</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-border-muted bg-bg-base/55 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-text-heading">Fit Summary</h3>
+            {onGenerateKit && (
+              <button
+                type="button"
+                disabled={generating}
+                aria-busy={generating}
+                onClick={onGenerateKit}
+                className="btn-press inline-flex items-center gap-1.5 rounded-lg border border-border-muted bg-bg-elevated px-2.5 py-1 text-[11px] font-medium text-text-secondary hover:text-text-primary disabled:opacity-60"
+              >
+                {generating ? (
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                )}
+                <span>{generating ? "Generating..." : "Regenerate Kit"}</span>
+              </button>
+            )}
+          </div>
+          <p className="mt-1.5 text-pretty text-sm leading-relaxed text-text-secondary">
+            {draft.fit_summary || "Fit summary unavailable."}
+          </p>
+        </div>
+      )}
 
       {draft.tailored_bullets.length > 0 && (
         <div className="rounded-xl border border-border-muted bg-bg-base/55 p-4">

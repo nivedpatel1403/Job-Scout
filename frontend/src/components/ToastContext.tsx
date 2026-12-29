@@ -3,14 +3,20 @@ import { CheckCircle2, Info, AlertCircle, X } from "lucide-react";
 
 type ToastKind = "success" | "info" | "error";
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 interface ToastItem {
   id: number;
   message: string;
   kind: ToastKind;
+  action?: ToastAction;
 }
 
 interface ToastContextValue {
-  pushToast: (message: string, kind?: ToastKind) => void;
+  pushToast: (message: string, kind?: ToastKind, action?: ToastAction) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -23,10 +29,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const pushToast = useCallback(
-    (message: string, kind: ToastKind = "success") => {
+    (message: string, kind: ToastKind = "success", action?: ToastAction) => {
       const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((prev) => [...prev.slice(-3), { id, message, kind }]);
-      window.setTimeout(() => dismiss(id), 3500);
+      setToasts((prev) => [...prev.slice(-3), { id, message, kind, action }]);
+      window.setTimeout(() => dismiss(id), action ? 5500 : 3500);
     },
     [dismiss]
   );
@@ -44,7 +50,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={t.id}
             className="glass-panel pointer-events-auto flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm text-text-primary"
           >
-            <div className="flex items-center gap-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
               {t.kind === "success" && (
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-accent-lime" aria-hidden="true" />
               )}
@@ -54,16 +60,30 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               {t.kind === "error" && (
                 <AlertCircle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
               )}
-              <span>{t.message}</span>
+              <span className="truncate">{t.message}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => dismiss(t.id)}
-              aria-label="Dismiss notification"
-              className="rounded p-1 text-text-muted hover:text-text-primary"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {t.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.action?.onClick();
+                    dismiss(t.id);
+                  }}
+                  className="rounded-md border border-accent-lime/40 bg-accent-lime/15 px-2 py-0.5 text-xs font-semibold text-accent-lime hover:bg-accent-lime/25"
+                >
+                  {t.action.label}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => dismiss(t.id)}
+                aria-label="Dismiss notification"
+                className="rounded p-1 text-text-muted hover:text-text-primary"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         ))}
       </div>

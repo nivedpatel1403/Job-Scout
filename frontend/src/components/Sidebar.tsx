@@ -44,8 +44,8 @@ export function Sidebar({ onNavigate, showCloseButton = false }: SidebarProps) {
   ];
 
   return (
-    <aside className="neo-sidebar flex h-dvh w-64 shrink-0 flex-col border-r border-border-muted px-4 py-5">
-      <div className="mb-7 flex items-center justify-between gap-2 px-2">
+    <aside className="neo-sidebar flex h-full w-64 shrink-0 flex-col border-r border-border-muted px-4 py-5">
+      <div className="mb-5 flex shrink-0 items-center justify-between gap-2 px-2">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-accent-lime/30 bg-accent-lime/15 text-accent-lime">
             <Compass className="h-5 w-5" aria-hidden="true" />
@@ -69,7 +69,7 @@ export function Sidebar({ onNavigate, showCloseButton = false }: SidebarProps) {
         )}
       </div>
 
-      <nav className="flex flex-1 flex-col gap-1.5" aria-label="Main navigation">
+      <nav className="pane-scroll flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-0.5" aria-label="Main navigation">
         {navItems.map(({ to, label, icon: Icon, badge }) => (
           <NavLink
             key={to}

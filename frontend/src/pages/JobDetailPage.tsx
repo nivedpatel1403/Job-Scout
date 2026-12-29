@@ -6,6 +6,8 @@ import {
   Bookmark,
   CheckCircle2,
   StickyNote,
+  Archive,
+  RotateCcw,
 } from "lucide-react";
 import { apiClient } from "../api/client";
 import { useDemoRevision } from "../api/useDemoStore";
@@ -14,6 +16,7 @@ import { EvidenceMatrix } from "../components/EvidenceMatrix";
 import { JobCard } from "../components/JobCard";
 import { ScoreBadge } from "../components/ScoreBadge";
 import { useToast } from "../components/ToastContext";
+import { formatDisplayDate } from "../utils/formatDate";
 
 export function JobDetailPage() {
   useDemoRevision();
@@ -27,6 +30,23 @@ export function JobDetailPage() {
   const [activeTab, setActiveTab] = useState<"evidence" | "kit">("kit");
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteText, setNoteText] = useState(activeJob?.notes ?? "");
+  const [generating, setGenerating] = useState(false);
+
+  async function handleGenerateKit() {
+    if (!activeJob) return;
+    setGenerating(true);
+    try {
+      await apiClient.generateJobKit(activeJob.job_id);
+      pushToast(`Application kit generated for ${activeJob.company}`, "success");
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : "Failed to generate application kit",
+        "error"
+      );
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   if (!activeJob) {
     return (
@@ -76,9 +96,9 @@ export function JobDetailPage() {
                 <h2 className="text-2xl font-bold text-text-primary">
                   {activeJob.title}
                 </h2>
-                <p className="mt-1 text-xs text-text-muted">
+                <p className="mt-1 text-xs tabular-nums text-text-muted">
                   {activeJob.company} · {activeJob.employment_type} · {activeJob.experience_label} ·{" "}
-                  {activeJob.work_mode} · {activeJob.salary} · Posted {activeJob.first_seen}
+                  {activeJob.work_mode} · {activeJob.salary} · Posted {formatDisplayDate(activeJob.first_seen)}
                 </p>
               </div>
               <ScoreBadge score={activeJob.score} />
@@ -124,6 +144,35 @@ export function JobDetailPage() {
                 <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{noteOpen ? "Hide Note" : "Add Note"}</span>
               </button>
+              {activeJob.status === "skipped" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    apiClient.updateJob(activeJob.job_id, { status: "new" });
+                    pushToast(`Restored ${activeJob.company} to Jobs Feed`, "success");
+                  }}
+                  className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-border-muted bg-bg-elevated px-3.5 py-2 text-xs font-medium text-accent-lime hover:border-accent-lime/50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Restore</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prev = activeJob.status;
+                    apiClient.updateJob(activeJob.job_id, { status: "skipped" });
+                    pushToast(`Archived ${activeJob.company}`, "info", {
+                      label: "Undo",
+                      onClick: () => apiClient.updateJob(activeJob.job_id, { status: prev }),
+                    });
+                  }}
+                  className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-border-muted bg-bg-card px-3.5 py-2 text-xs font-medium text-text-muted hover:text-text-primary"
+                >
+                  <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Archive</span>
+                </button>
+              )}
             </div>
 
             {noteOpen && (
@@ -188,10 +237,16 @@ export function JobDetailPage() {
             </div>
 
             {activeTab === "evidence" ? (
-              <EvidenceMatrix items={activeJob.assessment} />
+              <EvidenceMatrix
+                items={activeJob.assessment}
+                generating={generating}
+                onGenerateKit={() => void handleGenerateKit()}
+              />
             ) : (
               <ApplicationKitPanel
                 draft={activeJob.draft}
+                generating={generating}
+                onGenerateKit={() => void handleGenerateKit()}
                 onUpdateCoverNote={(nextNote) =>
                   apiClient.updateJob(activeJob.job_id, {
                     draft: { ...activeJob.draft, cover_note: nextNote },

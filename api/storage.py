@@ -264,6 +264,42 @@ def infer_employment_type(row: dict[str, Any]) -> str:
     return "Full-Time"
 
 
+def _extract_evidence_skills(evidence_list: list[dict[str, str]], limit: int = 4) -> list[str]:
+    """Extract concise matched skill tags from candidate evidence, skipping long prose."""
+    skills: list[str] = []
+    seen_lower: set[str] = set()
+    for ev in evidence_list:
+        if ev["status"] not in {"met", "partial"}:
+            continue
+        raw_ev = ev.get("evidence") or ""
+        for part in re.split(r"[|,]", raw_ev):
+            token = part.strip()
+            if not token or len(token) > 26 or ":" in token:
+                continue
+            low = token.lower()
+            if "not stated" in low or "confirm" in low or low in seen_lower:
+                continue
+            seen_lower.add(low)
+            skills.append(token)
+            if len(skills) >= limit:
+                return skills
+    return skills
+
+
+def _normalize_verdict(raw: Any) -> str:
+    """Normalize backend requirement verdicts ('meets'/'gap'/'met'/'partial'/'missing'/'unknown')."""
+    val = str(raw or "unknown").strip().lower()
+    mapping = {
+        "meets": "met",
+        "met": "met",
+        "partial": "partial",
+        "gap": "missing",
+        "missing": "missing",
+        "unknown": "unknown",
+    }
+    return mapping.get(val, "unknown")
+
+
 def serialize_job(job_id: str, row: dict[str, Any], score_threshold: float = 6.0) -> dict[str, Any]:
     """Normalize a seen.json record into the frontend JobRecord contract."""
     ats_prefix = job_id.split(":", 1)[0].lower() if ":" in job_id else "manual"
@@ -286,9 +322,7 @@ def serialize_job(job_id: str, row: dict[str, Any], score_threshold: float = 6.0
             for item in ev_items:
                 if not isinstance(item, dict):
                     continue
-                verdict = str(item.get("verdict") or item.get("status") or "unknown").lower()
-                if verdict not in {"met", "partial", "missing", "unknown"}:
-                    verdict = "unknown"
+                verdict = _normalize_verdict(item.get("verdict") or item.get("status"))
                 evidence_list.append({
                     "requirement": str(item.get("requirement") or ""),
                     "status": verdict,
@@ -299,9 +333,7 @@ def serialize_job(job_id: str, row: dict[str, Any], score_threshold: float = 6.0
         for item in assessment_raw:
             if not isinstance(item, dict):
                 continue
-            verdict = str(item.get("status") or item.get("verdict") or "unknown").lower()
-            if verdict not in {"met", "partial", "missing", "unknown"}:
-                verdict = "unknown"
+            verdict = _normalize_verdict(item.get("status") or item.get("verdict"))
             evidence_list.append({
                 "requirement": str(item.get("requirement") or ""),
                 "status": verdict,
@@ -328,11 +360,7 @@ def serialize_job(job_id: str, row: dict[str, Any], score_threshold: float = 6.0
     if isinstance(row.get("skills"), list):
         skills = [str(s) for s in row["skills"] if s][:6]
     elif evidence_list:
-        for ev in evidence_list:
-            if ev["status"] in {"met", "partial"} and ev["requirement"]:
-                skills.append(ev["requirement"].split("(")[0].strip()[:24])
-            if len(skills) >= 4:
-                break
+        skills = _extract_evidence_skills(evidence_list)
 
     score_val = float(row.get("score") or 0.0)
     location = str(row.get("location") or "Unknown")

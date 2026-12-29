@@ -339,6 +339,45 @@ export const apiClient = {
     return updated;
   },
 
+  async bulkUpdateStatus(
+    jobIds: string[],
+    status: JobStatus
+  ): Promise<{ updatedCount: number }> {
+    if (jobIds.length === 0) return { updatedCount: 0 };
+    const idSet = new Set(jobIds);
+    const isAppliedStage =
+      status === "applied" || status === "interview" || status === "offer";
+    const today = new Date().toISOString().slice(0, 10);
+
+    state = {
+      ...state,
+      jobs: state.jobs.map((job) => {
+        if (!idSet.has(job.job_id)) return job;
+        return {
+          ...job,
+          status,
+          applied: isAppliedStage ? true : status === "new" ? false : job.applied,
+          applied_on: isAppliedStage && !job.applied_on ? today : job.applied_on,
+        };
+      }),
+    };
+    notify();
+
+    if (IS_TEST) {
+      return { updatedCount: jobIds.length };
+    }
+
+    const res = await apiJson<{ ok: boolean; updated_count: number }>(
+      "/api/jobs/bulk-status",
+      {
+        method: "POST",
+        body: JSON.stringify({ job_ids: jobIds, status }),
+      }
+    );
+    await refreshAllFromApi();
+    return { updatedCount: res.updated_count };
+  },
+
   addManualJob(input: {
     company: string;
     title: string;
@@ -439,6 +478,51 @@ export const apiClient = {
       syncedCount: res.synced_count,
       lastSyncedAt: res.last_synced_at,
     };
+  },
+
+  async generateJobKit(jobId: string): Promise<JobRecord> {
+    if (IS_TEST) {
+      let updatedJob: JobRecord | undefined;
+      state = {
+        ...state,
+        jobs: state.jobs.map((job) => {
+          if (job.job_id !== jobId) return job;
+          updatedJob = {
+            ...job,
+            draft: {
+              fit_summary: `Tailored match for ${job.title} at ${job.company} based on your core skills and project history.`,
+              tailored_bullets: [
+                `Built production-ready ${job.skills[0] || "Python"} workflows directly relevant to ${job.company}.`,
+                "Shipped automated API services, test coverage, and modular backend pipelines.",
+              ],
+              cover_note: `My project background in ${job.skills.slice(0, 3).join(", ") || "software engineering"} aligns closely with the ${job.title} role at ${job.company}.`,
+              questions_to_ask: [
+                `What milestone would define success in the first 60 days for ${job.title}?`,
+              ],
+              gaps: job.draft.gaps,
+            },
+          };
+          return updatedJob;
+        }),
+      };
+      notify();
+      if (!updatedJob) {
+        throw new Error(`Job not found: ${jobId}`);
+      }
+      return updatedJob;
+    }
+
+    const updated = await apiJson<JobRecord>(
+      `/api/jobs/${encodeURIComponent(jobId)}/generate-kit`,
+      { method: "POST" }
+    );
+    state = {
+      ...state,
+      jobs: state.jobs.map((j) => (j.job_id === jobId ? updated : j)),
+    };
+    notify();
+    void refreshAllFromApi();
+    return updated;
   },
 
   getLastRun(): PipelineRunResult {

@@ -6,6 +6,7 @@ import { useDemoRevision } from "../api/useDemoStore";
 import type { JobRecord, JobStatus } from "../api/types";
 import { ScoreBadge } from "../components/ScoreBadge";
 import { useToast } from "../components/ToastContext";
+import { formatDisplayDate } from "../utils/formatDate";
 
 const COLUMNS: { status: JobStatus; label: string }[] = [
   { status: "saved", label: "Saved" },
@@ -223,9 +224,11 @@ export function TrackerPage() {
                         >
                           {job.title}
                         </Link>
-                        <p className="mt-0.5 text-[11px] text-text-muted">
+                        <p className="mt-0.5 text-[11px] tabular-nums text-text-muted">
                           {job.company} · {job.employment_type} ·{" "}
-                          {job.applied_on ? `${label}: ${job.applied_on}` : `Added ${job.first_seen}`}
+                          {job.applied_on
+                            ? `${label}: ${formatDisplayDate(job.applied_on)}`
+                            : `Added ${formatDisplayDate(job.first_seen)}`}
                         </p>
                       </div>
 

@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ExternalLink, Play, RefreshCw, Mail, Bookmark, Check } from "lucide-react";
+import { ExternalLink, Play, RefreshCw, Mail, Bookmark, Check, Archive } from "lucide-react";
 import { apiClient } from "../api/client";
 import { useDemoRevision } from "../api/useDemoStore";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ConsoleLogPanel } from "../components/ConsoleLogPanel";
 import { ScoreBadge } from "../components/ScoreBadge";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { useToast } from "../components/ToastContext";
+import { formatDisplayDate } from "../utils/formatDate";
 
 type QuickFilter = "all" | "high" | "intern" | "remote_blr";
 
@@ -24,8 +26,13 @@ export function DashboardPage() {
 
   const visibleJobs = useMemo(() => {
     const filtered = jobs.filter((job) => {
-      if (job.status === "rejected" || job.status === "skipped") return false;
-      if (filter === "all" && (job.status === "applied" || job.status === "interview" || job.status === "offer")) {
+      if (
+        job.status === "applied" ||
+        job.status === "interview" ||
+        job.status === "offer" ||
+        job.status === "rejected" ||
+        job.status === "skipped"
+      ) {
         return false;
       }
       if (filter === "high") return job.score >= config.llm.score_threshold;
@@ -253,14 +260,15 @@ export function DashboardPage() {
                     >
                       {job.title}
                     </Link>
-                    <p className="text-xs text-text-muted">
-                      {job.company} · {job.location} ({job.work_mode}) · Added {job.first_seen}
+                    <p className="text-xs tabular-nums text-text-muted">
+                      {job.company} · {job.location} ({job.work_mode}) · Added{" "}
+                      {formatDisplayDate(job.first_seen)}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {job.skills.slice(0, 3).map((skill) => (
+                    {job.skills.slice(0, 3).map((skill, idx) => (
                       <span
-                        key={skill}
+                        key={`${skill}-${idx}`}
                         className="rounded-md border border-border-muted bg-bg-base/80 px-2 py-0.5 text-[11px] font-medium text-text-secondary"
                       >
                         {skill}
@@ -326,6 +334,23 @@ export function DashboardPage() {
                       </>
                     )}
                   </button>
+                  <button
+                    type="button"
+                    aria-label={`Archive ${job.title}`}
+                    title="Archive from dashboard (keeps CI dedupe)"
+                    onClick={() => {
+                      const prev = job.status;
+                      apiClient.updateJob(job.job_id, { status: "skipped" });
+                      pushToast(`Archived ${job.company}`, "info", {
+                        label: "Undo",
+                        onClick: () => apiClient.updateJob(job.job_id, { status: prev }),
+                      });
+                    }}
+                    className="btn-press inline-flex items-center gap-1 rounded-lg border border-border-muted bg-bg-card px-2.5 py-1.5 text-xs font-medium text-text-muted hover:text-text-primary"
+                  >
+                    <Archive className="h-3 w-3" aria-hidden="true" />
+                    <span>Archive</span>
+                  </button>
                 </div>
               </article>
             );
@@ -334,18 +359,16 @@ export function DashboardPage() {
       </section>
 
       {/* Pipeline Activity Console */}
-      <section aria-label="Pipeline activity" className="neo-card rounded-2xl p-4">
-        <div className="flex items-center justify-between gap-2">
+      <section aria-label="Pipeline activity" className="neo-card space-y-3 rounded-2xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-text-heading">
             Pipeline Activity · {lastRun.config.mock ? "Mock Mode Active" : "Live Mode"}
           </h2>
-          <span className="text-xs text-text-muted tabular-nums">
-            Last run {lastRun.started_at} · {lastRun.duration_label}
+          <span className="text-xs tabular-nums text-text-muted">
+            Last run {formatDisplayDate(lastRun.started_at)} · {lastRun.duration_label}
           </span>
         </div>
-        <pre className="mt-3 overflow-x-auto rounded-xl border border-border-muted bg-bg-base/80 p-3.5 font-mono text-xs leading-relaxed text-emerald-300/90">
-          {lastRun.logs.join("\n")}
-        </pre>
+        <ConsoleLogPanel logs={lastRun.logs} maxHeightClass="max-h-64" />
       </section>
 
       <ConfirmDialog

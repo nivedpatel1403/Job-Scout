@@ -14,6 +14,7 @@ import {
 import { apiClient } from "../api/client";
 import type { ProviderHealth } from "../api/types";
 import { SetupWizardShell } from "../components/SetupWizardShell";
+import { ConsoleLogPanel } from "../components/ConsoleLogPanel";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { useToast } from "../components/ToastContext";
 
@@ -768,9 +769,7 @@ export function SetupPage() {
             )}
           </div>
 
-          <pre className="overflow-x-auto rounded-xl border border-border-muted bg-bg-base/85 p-4 font-mono text-xs leading-relaxed text-emerald-300/90">
-            {runLogs.join("\n")}
-          </pre>
+          <ConsoleLogPanel logs={runLogs} maxHeightClass="max-h-60" />
 
           <div className="flex items-center justify-between border-t border-border-muted pt-5">
             <button

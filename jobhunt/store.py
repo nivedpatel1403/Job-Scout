@@ -68,8 +68,21 @@ class Store:
     def __init__(self, path: str | Path = "seen.json"):
         self.path = Path(path)
         self.data: dict[str, dict] = {}
+        self._loaded_state: dict[str, dict[str, Any]] = {}
         if self.path.exists():
             self.data = self._read(self.path)
+            self._snapshot_loaded()
+
+    def _snapshot_loaded(self) -> None:
+        self._loaded_state = {
+            jid: {
+                "applied": bool(row.get("applied")),
+                "status": row.get("status", "new"),
+                "notes": row.get("notes", ""),
+            }
+            for jid, row in self.data.items()
+            if isinstance(row, dict)
+        }
 
     @staticmethod
     def _read(path: Path) -> dict[str, dict]:
@@ -219,18 +232,23 @@ class Store:
                         if jid not in self.data:
                             self.data[jid] = row
                         else:
-                            if row.get("applied") and not self.data[jid].get("applied"):
-                                self.data[jid]["applied"] = True
-                                if row.get("applied_on") and not self.data[jid].get("applied_on"):
-                                    self.data[jid]["applied_on"] = row["applied_on"]
+                            loaded = self._loaded_state.get(jid, {})
+                            mem = self.data[jid]
+                            applied_changed_here = bool(mem.get("applied")) != loaded.get("applied")
+                            if not applied_changed_here and row.get("applied") and not mem.get("applied"):
+                                mem["applied"] = True
+                                if row.get("applied_on") and not mem.get("applied_on"):
+                                    mem["applied_on"] = row["applied_on"]
                             if row.get("emailed"):
-                                self.data[jid]["emailed"] = True
-                            if row.get("status") and row.get("status") != "new" and self.data[jid].get("status", "new") == "new":
-                                self.data[jid]["status"] = row["status"]
-                            if row.get("notes") and not self.data[jid].get("notes"):
-                                self.data[jid]["notes"] = row["notes"]
-                            if row.get("draft") and not self.data[jid].get("draft"):
-                                self.data[jid]["draft"] = row["draft"]
+                                mem["emailed"] = True
+                            status_changed_here = mem.get("status", "new") != loaded.get("status", "new")
+                            if not status_changed_here and row.get("status") and row.get("status") != "new" and mem.get("status", "new") == "new":
+                                mem["status"] = row["status"]
+                            notes_changed_here = mem.get("notes", "") != loaded.get("notes", "")
+                            if not notes_changed_here and row.get("notes") and not mem.get("notes"):
+                                mem["notes"] = row["notes"]
+                            if row.get("draft") and not mem.get("draft"):
+                                mem["draft"] = row["draft"]
                 except StoreError:
                     pass
             descriptor, name = tempfile.mkstemp(prefix=f".{self.path.name}.", suffix=".tmp", dir=self.path.parent)
@@ -241,5 +259,6 @@ class Store:
                     output.flush()
                     os.fsync(output.fileno())
                 os.replace(temporary, self.path)
+                self._snapshot_loaded()
             finally:
                 temporary.unlink(missing_ok=True)

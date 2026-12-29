@@ -4,9 +4,11 @@ import { Play, CalendarClock, X } from "lucide-react";
 import { apiClient } from "../api/client";
 import { useDemoRevision } from "../api/useDemoStore";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ConsoleLogPanel } from "../components/ConsoleLogPanel";
 import { ScoreBadge } from "../components/ScoreBadge";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { useToast } from "../components/ToastContext";
+import { formatDisplayDate } from "../utils/formatDate";
 
 export function RunsPage() {
   useDemoRevision();
@@ -69,7 +71,7 @@ export function RunsPage() {
             <span>PIPELINE IDLE</span>
           </span>
           <span className="text-xs text-text-muted tabular-nums">
-            Last Run: {lastRun.started_at} · Duration: {lastRun.duration_label}
+            Last Run: {formatDisplayDate(lastRun.started_at)} · Duration: {lastRun.duration_label}
           </span>
         </div>
       </header>
@@ -199,16 +201,14 @@ export function RunsPage() {
       </section>
 
       {/* Console Log */}
-      <section aria-label="Console log output" className="neo-card rounded-2xl p-4">
+      <section aria-label="Console log output" className="neo-card space-y-3 rounded-2xl p-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-text-heading">
             Console Log · Run Output
           </h2>
           <span className="text-xs font-medium text-accent-lime">READY</span>
         </div>
-        <pre className="mt-3 overflow-x-auto rounded-xl border border-border-muted bg-bg-base/85 p-4 font-mono text-xs leading-relaxed text-emerald-300/90">
-          {lastRun.logs.join("\n")}
-        </pre>
+        <ConsoleLogPanel logs={lastRun.logs} maxHeightClass="max-h-80" />
       </section>
 
       {/* Newly Scored Matches */}

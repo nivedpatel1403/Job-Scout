@@ -12,7 +12,12 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
+import requests
 
+from jobhunt import llm
+from jobhunt.cli import _load_env, validate_profile
+from jobhunt.fetch import ENDPOINTS, Job, UA, fetch_board, hydrate_missing_descriptions, strip_html
+from jobhunt.providers import LLMError, resolve
 from jobhunt.store import Store
 from jobhunt.sync_crypto import decrypt_bytes
 
@@ -46,6 +51,26 @@ class ManualJobPayload(BaseModel):
     url: str = ""
     status: str = "saved"
     notes: str = ""
+
+
+class BulkStatusPayload(BaseModel):
+    job_ids: list[str]
+    status: str
+
+
+def _apply_status_to_row(
+    row: dict[str, Any],
+    next_status: str,
+    applied_override: bool | None = None,
+) -> None:
+    normalized = next_status.lower()
+    if normalized not in VALID_STATUSES:
+        raise HTTPException(status_code=422, detail=f"Invalid status: {next_status}")
+    row["status"] = normalized
+    is_applied_stage = normalized in {"applied", "interview", "offer"}
+    row["applied"] = applied_override if applied_override is not None else is_applied_stage
+    if is_applied_stage and not row.get("applied_on"):
+        row["applied_on"] = datetime.now(timezone.utc).date().isoformat()
 
 
 def _store_and_threshold(root: Path) -> tuple[Store, float, Path]:
@@ -98,6 +123,29 @@ def list_jobs(
     return items
 
 
+@router.post("/jobs/bulk-status")
+def bulk_update_job_status(payload: BulkStatusPayload, request: Request) -> dict[str, Any]:
+    """Update status for many seen.json records atomically while preserving CI dedupe."""
+    root = get_root(request.app)
+    store, _, csv_path = _store_and_threshold(root)
+    next_status = payload.status.lower()
+    if next_status not in VALID_STATUSES:
+        raise HTTPException(status_code=422, detail=f"Invalid status: {payload.status}")
+
+    updated = 0
+    for jid in payload.job_ids:
+        row = store.data.get(jid)
+        if isinstance(row, dict):
+            _apply_status_to_row(row, next_status)
+            updated += 1
+
+    if updated > 0:
+        store.save()
+        store.export_csv(csv_path)
+
+    return {"ok": True, "updated_count": updated, "status": next_status}
+
+
 @router.get("/jobs/{job_id:path}")
 def get_job(job_id: str, request: Request) -> dict[str, Any]:
     root = get_root(request.app)
@@ -117,14 +165,7 @@ def update_job(job_id: str, payload: JobPatchPayload, request: Request) -> dict[
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
     if payload.status is not None:
-        next_status = payload.status.lower()
-        if next_status not in VALID_STATUSES:
-            raise HTTPException(status_code=422, detail=f"Invalid status: {payload.status}")
-        row["status"] = next_status
-        is_applied_stage = next_status in {"applied", "interview", "offer"}
-        row["applied"] = payload.applied if payload.applied is not None else is_applied_stage
-        if is_applied_stage and not row.get("applied_on"):
-            row["applied_on"] = datetime.now(timezone.utc).date().isoformat()
+        _apply_status_to_row(row, payload.status, payload.applied)
     elif payload.applied is not None:
         row["applied"] = payload.applied
         if payload.applied and row.get("status", "new") == "new":
@@ -174,6 +215,146 @@ def add_manual_job(payload: ManualJobPayload, request: Request) -> dict[str, Any
     store.save()
     store.export_csv(csv_path)
     return serialize_job(job_id, store.data[job_id], threshold)
+
+
+def _hydrate_single_job_description(job: Job) -> str:
+    """Best-effort fetch of live JD text for a stored seen.json job."""
+    parts = job.job_id.split(":", 2)
+    if len(parts) == 3 and parts[0] in ENDPOINTS and parts[1]:
+        try:
+            board_jobs = fetch_board(parts[0], parts[1], job.company)
+            for fetched in board_jobs:
+                if fetched.job_id == job.job_id or (fetched.url and fetched.url == job.url):
+                    if fetched.description:
+                        job.description = fetched.description
+                    if fetched.salary and not job.salary:
+                        job.salary = fetched.salary
+                    if fetched.employment_type and not job.employment_type:
+                        job.employment_type = fetched.employment_type
+                    break
+            if not job.description:
+                hydrate_missing_descriptions([job])
+        except Exception:
+            pass
+
+    if not job.description and job.url.startswith(("http://", "https://")):
+        try:
+            resp = requests.get(job.url, headers=UA, timeout=10)
+            if resp.ok and resp.text:
+                text = strip_html(resp.text)
+                if len(text) >= 120:
+                    job.description = text[:16000]
+        except Exception:
+            pass
+
+    if not job.description:
+        summary_lines = [
+            f"Role: {job.title}",
+            f"Company: {job.company}",
+            f"Location: {job.location}",
+        ]
+        if job.reason:
+            summary_lines.append(f"Initial fit summary: {job.reason}")
+        if isinstance(job.assessment, dict) and isinstance(job.assessment.get("evidence"), list):
+            for ev in job.assessment["evidence"]:
+                if isinstance(ev, dict) and ev.get("requirement"):
+                    summary_lines.append(f"- {ev['requirement']}")
+        return "\n".join(summary_lines)
+    return job.description
+
+
+@router.post("/jobs/{job_id:path}/generate-kit")
+def generate_job_kit(job_id: str, request: Request) -> dict[str, Any]:
+    """Generate (or regenerate) a tailored Application Kit & evidence for one job."""
+    root = get_root(request.app)
+    store, threshold, csv_path = _store_and_threshold(root)
+    row = store.data.get(job_id)
+    if not isinstance(row, dict):
+        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+
+    profile_path = root / "profile.json"
+    if not profile_path.exists():
+        raise HTTPException(
+            status_code=400,
+            detail="profile.json is missing. Complete Step 2 in Setup Wizard first.",
+        )
+    profile = json.loads(profile_path.read_text(encoding="utf-8-sig"))
+    validate_profile(profile)
+
+    _load_env(str(root / ".env"))
+    try:
+        draft_provider, draft_model = resolve("draft")
+    except LLMError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    cfg = load_yaml_unique(root / "config.yaml")
+    ats_prefix = job_id.split(":", 1)[0].lower() if ":" in job_id else "manual"
+    existing_assessment = row.get("assessment") if isinstance(row.get("assessment"), dict) else {}
+    job = Job(
+        job_id=job_id,
+        ats=str(row.get("ats") or ats_prefix),
+        company=str(row.get("company") or "Unknown"),
+        title=str(row.get("title") or "Untitled Role"),
+        location=str(row.get("location") or ""),
+        url=str(row.get("url") or ""),
+        description="",
+        posted_at=row.get("posted_at"),
+        salary=row.get("salary"),
+        score=row.get("score"),
+        reason=row.get("reason"),
+        assessment=existing_assessment,
+        employment_type=row.get("employment_type"),
+    )
+
+    fallback_desc = _hydrate_single_job_description(job)
+    has_live_desc = bool(job.description and len(job.description.strip()) >= 120)
+    if not job.description:
+        job.description = fallback_desc
+
+    # Screen requirements if missing and live JD text was fetched
+    existing_ev = existing_assessment.get("evidence") if isinstance(existing_assessment, dict) else None
+    if has_live_desc and not existing_ev:
+        try:
+            screen_provider, screen_model = resolve("screen")
+            llm.screen(
+                [job],
+                profile,
+                batch_size=1,
+                jd_chars=int(cfg.get("screen_jd_chars", 12000)),
+                provider=screen_provider,
+                model=screen_model,
+                require_evidence=bool(cfg.get("screen_require_evidence", True)),
+            )
+        except Exception:
+            # Keep drafting even if strict screening failed on sparse JD markup
+            pass
+
+    llm.draft(
+        [job],
+        profile,
+        jd_chars=int(cfg.get("draft_jd_chars", 12000)),
+        provider=draft_provider,
+        model=draft_model,
+    )
+    if not (isinstance(job.draft, dict) and any(bool(v) for v in job.draft.values())):
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to draft application kit with the active LLM provider.",
+        )
+
+    row["draft"] = dict(job.draft)
+    if isinstance(job.assessment, dict) and job.assessment.get("evidence"):
+        row["assessment"] = job.assessment
+    if job.score is not None and not row.get("score"):
+        row["score"] = job.score
+    if job.reason and not row.get("reason"):
+        row["reason"] = job.reason
+    if job.salary and not row.get("salary"):
+        row["salary"] = job.salary
+
+    store.save()
+    store.export_csv(csv_path)
+    return serialize_job(job_id, row, threshold)
 
 
 @router.get("/tracker/export")

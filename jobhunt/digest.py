@@ -175,8 +175,10 @@ def _format_source_stats(source_counts: dict | None) -> tuple[str, list[str]]:
 
 _VERDICT_BADGES = {
     "met": ("MET", "background:#1b2a1e;color:#b5e853;border:1px solid #2e4431;"),
+    "meets": ("MET", "background:#1b2a1e;color:#b5e853;border:1px solid #2e4431;"),
     "partial": ("PARTIAL", "background:#2a2416;color:#fbbf24;border:1px solid #4a3d20;"),
     "missing": ("MISSING", "background:#2d1717;color:#f87171;border:1px solid #5a2727;"),
+    "gap": ("MISSING", "background:#2d1717;color:#f87171;border:1px solid #5a2727;"),
     "unknown": ("UNKNOWN", "background:#1e2420;color:#cbd5cd;border:1px solid #2d3830;"),
 }
 

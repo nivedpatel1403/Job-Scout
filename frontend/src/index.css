@@ -177,6 +177,51 @@ html {
   overscroll-behavior: none;
 }
 
+::selection {
+  background: rgba(181, 232, 83, 0.28);
+  color: var(--app-text-primary);
+}
+
+html.light ::selection {
+  background: rgba(169, 224, 65, 0.42);
+  color: #0f1f14;
+}
+
+.pane-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(162, 182, 164, 0.24) transparent;
+}
+
+html.light .pane-scroll {
+  scrollbar-color: rgba(51, 74, 58, 0.22) transparent;
+}
+
+.pane-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.pane-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.pane-scroll::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: rgba(162, 182, 164, 0.22);
+}
+
+.pane-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(181, 232, 83, 0.42);
+}
+
+html.light .pane-scroll::-webkit-scrollbar-thumb {
+  background: rgba(51, 74, 58, 0.22);
+}
+
+html.light .pane-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(47, 107, 18, 0.42);
+}
+
 body {
   background-color: var(--app-bg-base);
   color: var(--app-text-primary);
